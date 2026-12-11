@@ -66,3 +66,14 @@ comprueba esa lista en la variable secreta `ACCESS_EMAILS`, como correos separad
 Antes de desplegar este código en producción, configura ese secreto con
 `npx wrangler secret put ACCESS_EMAILS --config wrangler.production.jsonc`.
 Nunca incluyas la lista privada ni las bases de datos en Git.
+
+### Diseño de la pantalla de acceso
+
+La plantilla `cloudflare/access/login.html` reproduce la estructura centrada del inicio de Epic
+con la identidad de Moodchiliar. El componente `cf-access-authbox` de Cloudflare conserva el envío
+y la validación del PIN.
+
+Para activarla, crea una plantilla de tipo Login en Cloudflare One, sección Páginas personalizadas
+de Access, valida y publica el HTML, y asígnala únicamente a la aplicación Moodchiliar Travels.
+Esta opción requiere Zero Trust Pay-as-you-go o Enterprise. El plan Free ofrece personalización
+de marca compartida a nivel de cuenta y conserva su formulario nativo.

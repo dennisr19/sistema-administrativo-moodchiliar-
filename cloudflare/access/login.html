@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Entra al Sistema Administrativo Moodchiliar</title>
+  <style>
+    :root {
+      font: 16px/1.5 system-ui, sans-serif;
+      color: #14223a;
+      background: #eaf0f7;
+    }
+
+    body { margin: 0; }
+
+    main {
+      box-sizing: border-box;
+      min-height: 100vh;
+      min-height: 100svh;
+      display: grid;
+      align-content: center;
+      justify-items: center;
+      padding: 28px 20px;
+      text-align: center;
+    }
+
+    .brand {
+      margin: 0 0 22px;
+      padding: 8px 12px;
+      border-radius: 12px;
+      background: #172740;
+      color: #fff;
+      font-size: .875rem;
+      font-weight: 750;
+    }
+
+    .brand span { color: #ffe0a2; }
+
+    h1 {
+      max-width: 25ch;
+      margin: 0;
+      font-size: clamp(1.4rem, 4vw, 1.85rem);
+      letter-spacing: -.04em;
+      line-height: 1.2;
+    }
+
+    .intro { margin: 10px 0 24px; color: #3b5069; }
+    .message { max-width: 40ch; margin: 0 0 14px; color: #8e251f; }
+
+    .access {
+      width: 100%;
+      max-width: 400px;
+      text-align: start;
+    }
+
+    cf-access-authbox { display: block; }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="brand">Moodchiliar <span>Travels</span></p>
+    <h1>Sistema Administrativo Moodchiliar</h1>
+    <p class="intro">Te enviamos un código por correo para iniciar sesión.</p>
+    {% if message.text.size > 0 %}
+      <p class="message" role="status">{{ message.text }}</p>
+    {% endif %}
+    <div class="access">
+      <cf-access-authbox></cf-access-authbox>
+    </div>
+  </main>
+</body>
+</html>
