@@ -260,8 +260,7 @@ dialog:has(.client-documents){width:min(860px,calc(100vw - 24px))}
 .document-payments{margin-top:9px}
 .document-payments summary{cursor:pointer;font-weight:600;color:var(--green)}
 .brand:has(img){
-  display:block;padding:0;overflow:hidden;background:#000;border:1px solid #384b5f;
-  border-radius:10px;max-width:205px
+  display:block;padding:0;max-width:205px
 }
 .brand img{display:block;width:100%;height:auto}
 @media(max-width:680px){.brand:has(img){width:155px;margin-bottom:9px}}
