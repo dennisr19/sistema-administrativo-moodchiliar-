@@ -1,0 +1,11 @@
+{
+  "name": "moodchiliar-demo",
+  "main": "demo-worker.mjs",
+  "compatibility_date": "2026-12-03",
+  "workers_dev": true,
+  "preview_urls": false,
+  "migrations": [
+    {"tag": "v1", "new_sqlite_classes": ["DemoWorkspace"]},
+    {"tag": "v2", "deleted_classes": ["DemoWorkspace"]}
+  ]
+}

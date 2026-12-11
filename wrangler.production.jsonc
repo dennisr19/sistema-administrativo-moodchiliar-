@@ -1,0 +1,41 @@
+{
+  "name": "moodchiliar-profesional",
+  "main": "production-worker.mjs",
+  "compatibility_date": "2026-12-03",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    {
+      "pattern": "sistemamoodchiliar.com",
+      "custom_domain": true
+    }
+  ],
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "STORE",
+        "class_name": "MoodchiliarStore"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "MoodchiliarStore"
+      ]
+    }
+  ],
+  "vars": {
+    "ACCESS_ISSUER": "https://sweet-cell-1a6b.cloudflareaccess.com",
+    "ACCESS_AUD": "d593139be25e4d43819b30684781a1251d52e09eefe39e3365c13645f2e48741"
+  }
+}

@@ -1,0 +1,94 @@
+import { DurableObject } from 'cloudflare:workers'
+import { createHash,timingSafeEqual } from 'node:crypto'
+import { schema,createStore } from './store.mjs'
+
+const responseHeaders = {
+  'Cache-Control':'no-store',
+  'Content-Security-Policy':"default-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'X-Content-Type-Options':'nosniff',
+  'Referrer-Policy':'no-referrer'
+}
+const json = (body,status=200) => Response.json(body,{status,headers:responseHeaders})
+const digest = value => createHash('sha256').update(value).digest()
+const maxBookingBytes = 7_020_000
+const actions = new Set(['client','trip','booking','payment','cancel','document'])
+
+export class MoodchiliarStore extends DurableObject {
+  constructor(ctx,env) {
+    super(ctx,env)
+    this.storage = ctx.storage
+    const sql = this.storage.sql
+    sql.exec(schema)
+    const query = (statement,...params) => sql.exec(statement,...params.map(value=>
+      ArrayBuffer.isView(value) ? value.buffer.slice(value.byteOffset,value.byteOffset+value.byteLength) : value))
+    this.store = createStore({
+      list: statement=>query(statement).toArray(),
+      get: (statement,...params)=>query(statement,...params).toArray()[0],
+      run: (statement,...params)=>{
+        query(statement,...params).toArray()
+        return /^INSERT\b/i.test(statement) ? query('SELECT last_insert_rowid() AS lastInsertRowid').one() : {}
+      }
+    })
+  }
+  async fetch(request) {
+    const {pathname,origin} = new URL(request.url)
+    try {
+      if (request.method === 'GET' && pathname === '/api') return json(this.store.snapshot())
+      if (request.method === 'GET' && /^\/api\/passports\/\d+$/.test(pathname)) {
+        const document = this.store.passport(Number(pathname.split('/').at(-1)))
+        return document ? new Response(document.content,{headers:{
+          ...responseHeaders,'Content-Type':'application/octet-stream',
+          'Content-Disposition':'attachment; filename="'+document.filename+'"'
+        }}) : json({error:'Documento no encontrado.'},404)
+      }
+      const action = pathname.slice(5)
+      if (request.method !== 'POST' || !actions.has(action)) return json({error:'Página no encontrada.'},404)
+      if (request.headers.get('Origin') !== origin || request.headers.get('Content-Type') !== 'application/json') {
+        return json({error:'Origen inválido.'},403)
+      }
+      const limit = action === 'booking' ? maxBookingBytes : 16384
+      const parts = []
+      let size = 0
+      const reader = request.body?.getReader()
+      if (!reader) return json({error:'Solicitud inválida.'},400)
+      const decoder = new TextDecoder()
+      for (;;) {
+        const {done,value} = await reader.read()
+        if (done) break
+        size += value.byteLength
+        if (size > limit) { await reader.cancel(); return json({error:'Solicitud demasiado grande.'},413) }
+        parts.push(decoder.decode(value,{stream:true}))
+      }
+      parts.push(decoder.decode())
+      const input = JSON.parse(parts.join(''))
+      if (!input || typeof input !== 'object' || Array.isArray(input)) return json({error:'Solicitud inválida.'},400)
+      const result = this.storage.transactionSync(()=>this.store.save(action,input))
+      return json({ok:true,...result})
+    } catch (error) {
+      const invalid = error instanceof RangeError || error instanceof SyntaxError
+      if (!invalid) console.error('Error de almacenamiento',error.name)
+      return json({error:invalid ? error.message : 'No se pudo completar la operación.'},invalid ? 400 : 500)
+    }
+  }
+}
+
+export default {
+  async fetch(request,env) {
+    if (!env.PANEL_PASSWORD) return new Response('Acceso pendiente de configurar.',{status:503,headers:responseHeaders})
+    const header = request.headers.get('Authorization') || ''
+    const expected = 'Basic '+btoa('moodchiliar:'+env.PANEL_PASSWORD)
+    if (!timingSafeEqual(digest(header),digest(expected))) {
+      return new Response('Ingresa tus credenciales de Moodchiliar.',{status:401,headers:{
+        ...responseHeaders,'WWW-Authenticate':'Basic realm="Moodchiliar Travels", charset="UTF-8"'
+      }})
+    }
+    const path = new URL(request.url).pathname
+    if (path === '/api' || path.startsWith('/api/')) {
+      return env.STORE.getByName('agency').fetch(request)
+    }
+    const asset = await env.ASSETS.fetch(request)
+    const response = new Response(asset.body,asset)
+    for (const [key,value] of Object.entries(responseHeaders)) response.headers.set(key,value)
+    return response
+  }
+}
