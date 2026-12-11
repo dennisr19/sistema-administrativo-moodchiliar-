@@ -25,6 +25,7 @@ export function createStore({list,get,run}) {
     check(Number.isInteger(n) && n > 0 && n <= max, 'Número fuera de rango.')
     return n
   }
+  const recordId = value => integer(value, Number.MAX_SAFE_INTEGER)
   function cents(value) {
     const v = String(value)
     check(/^\d{1,9}(\.\d{1,2})?$/.test(v), 'Ingresa un monto con hasta dos decimales.')
@@ -66,19 +67,22 @@ export function createStore({list,get,run}) {
     const phone = required(rawPhone).replace(/[^\d]/g,'')
     check(phone.length >= 8 && phone.length <= 15, 'Ingresa un teléfono válido.')
     const fields = [required(name),phone.length === 8 ? '506' + phone : phone,clean(email)]
-    if (id) return run('UPDATE clients SET name=?,phone=?,email=? WHERE id=?', ...fields,id)
+    if (id) {
+      check(get('SELECT id FROM clients WHERE id=?',id), 'Cliente no encontrado.')
+      return run('UPDATE clients SET name=?,phone=?,email=? WHERE id=?', ...fields,id)
+    }
     return run('INSERT INTO clients(name,phone,email) VALUES(?,?,?)', ...fields)
   }
   function issueDocument(data) {
     if (data.id) {
-      const existing = get('SELECT id,content FROM payment_documents WHERE id=?',integer(data.id,Number.MAX_SAFE_INTEGER))
+      const existing = get('SELECT id,content FROM payment_documents WHERE id=?',recordId(data.id))
       check(existing,'Comprobante no encontrado.')
       return {document:{id:existing.id,...JSON.parse(existing.content)}}
     }
     const isReceipt = data.kind==='receipt'
     const reservation = data.kind==='reservation'
     check(isReceipt || reservation,'Tipo de comprobante inválido.')
-    const target = integer(data.target,Number.MAX_SAFE_INTEGER)
+    const target = recordId(data.target)
     const payment = isReceipt ? get('SELECT * FROM payments WHERE id=?',target) : null
     check(!isReceipt || payment,'Abono no encontrado.')
     const booking = bookings().find(item=>item.id===(isReceipt ? payment.booking : target))
@@ -86,7 +90,7 @@ export function createStore({list,get,run}) {
     const history = list('SELECT * FROM payments ORDER BY date,id').filter(item=>item.booking===booking.id)
     const payments = isReceipt ? history.slice(0,history.findIndex(item=>item.id===payment.id)+1) : history
     const source = isReceipt ? 'receipt:'+payment.id : 'reservation:'+booking.id
-    const revision = data.revision ? integer(data.revision,Number.MAX_SAFE_INTEGER) : null
+    const revision = data.revision ? recordId(data.revision) : null
     if (revision) {
       const previous = get('SELECT document_key FROM payment_documents WHERE id=?',revision)
       check(previous && previous.document_key.split(':revision:')[0]===source,'La factura original no corresponde a este registro.')
@@ -113,7 +117,7 @@ export function createStore({list,get,run}) {
   }
   function save(action, data) {
     if (action === 'document') return issueDocument(data)
-    const id = data.id ? integer(data.id, Number.MAX_SAFE_INTEGER) : null
+    const id = data.id ? recordId(data.id) : null
     if (action === 'client') {
       saveClient(data.name,data.phone,data.email,id)
     } else if (action === 'trip') {
@@ -123,12 +127,15 @@ export function createStore({list,get,run}) {
       check(capacity >= booked.n, 'El cupo es menor que los espacios reservados.')
       check(!booked.latest || departure >= booked.latest, 'La salida queda antes de un vencimiento registrado.')
       const fields = [required(data.destination), departure, back, capacity, clean(data.notes)]
-      if (id) run('UPDATE trips SET destination=?,departure=?,return_date=?,capacity=?,notes=? WHERE id=?', ...fields, id)
+      if (id) {
+        check(get('SELECT id FROM trips WHERE id=?',id), 'Salida no encontrada.')
+        run('UPDATE trips SET destination=?,departure=?,return_date=?,capacity=?,notes=? WHERE id=?', ...fields, id)
+      }
       else run('INSERT INTO trips(destination,departure,return_date,capacity,notes) VALUES(?,?,?,?,?)', ...fields)
     } else if (action === 'booking') {
       const client = !id && !data.client
         ? Number(saveClient(data.new_client_name,data.new_client_phone,data.new_client_email).lastInsertRowid)
-        : integer(data.client)
+        : recordId(data.client)
       let trip
       if (!id && data.trip === '') {
         const departure = date(data.new_departure), back = date(data.new_return)
@@ -136,7 +143,7 @@ export function createStore({list,get,run}) {
         const result = run('INSERT INTO trips(destination,departure,return_date,capacity,notes) VALUES(?,?,?,?,?)',
           required(data.new_destination),departure,back,integer(data.new_capacity),'')
         trip = Number(result.lastInsertRowid)
-      } else trip = integer(data.trip)
+      } else trip = recordId(data.trip)
       const pax = integer(data.pax), due = date(data.due)
       const amount = cents(data.amount)
       const departure = get('SELECT * FROM trips WHERE id=?', trip)
@@ -158,7 +165,7 @@ export function createStore({list,get,run}) {
       addPassport(bookingId,data.passport)
       return {bookingId, reportMonth:departure.departure.slice(0,7)}
     } else if (action === 'payment') {
-      const booking = bookings().find(b => b.id === integer(data.booking))
+      const booking = bookings().find(b => b.id === recordId(data.booking))
       const amount = cents(data.amount), paidOn = date(data.date)
       check(booking && !booking.cancelled, 'Reserva no disponible.')
       addPayment(booking.id,amount,booking.amount-booking.paid,paidOn,data.method,data.reference)

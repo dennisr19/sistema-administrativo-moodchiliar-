@@ -21,8 +21,8 @@
   "durable_objects": {
     "bindings": [
       {
-        "name": "STORE",
-        "class_name": "MoodchiliarStore"
+        "name": "PROFESSIONAL_STORE",
+        "class_name": "MoodchiliarProfessionalStore"
       }
     ]
   },
@@ -30,6 +30,18 @@
     {
       "tag": "v1",
       "new_sqlite_classes": [
+        "MoodchiliarStore"
+      ]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": [
+        "MoodchiliarProfessionalStore"
+      ]
+    },
+    {
+      "tag": "v3",
+      "deleted_classes": [
         "MoodchiliarStore"
       ]
     }

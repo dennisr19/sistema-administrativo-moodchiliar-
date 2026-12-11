@@ -1,5 +1,5 @@
 import { MoodchiliarStore } from './worker.mjs'
-export { MoodchiliarStore }
+export class MoodchiliarProfessionalStore extends MoodchiliarStore {}
 
 const hostname = 'sistemamoodchiliar.com'
 const headers = {
@@ -53,7 +53,7 @@ export default {
     if (!env.ACCESS_ISSUER || !env.ACCESS_AUD) return new Response('El panel profesional está pendiente de habilitar el acceso por correo.',{status:503,headers})
     if (!await allowed(request,env)) return new Response('Acceso restringido a los correos autorizados.',{status:403,headers})
     if (url.pathname==='/api' || url.pathname.startsWith('/api/')) {
-      return env.STORE.getByName('professional').fetch(request)
+      return env.PROFESSIONAL_STORE.getByName('professional').fetch(request)
     }
     const asset=await env.ASSETS.fetch(request)
     const result=new Response(asset.body,asset)
