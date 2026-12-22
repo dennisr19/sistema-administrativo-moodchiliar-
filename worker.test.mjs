@@ -32,6 +32,13 @@ test('Firma pública aislada del panel y recuperación tras reiniciar el almacé
     ACCESS_ISSUER:'https://test.cloudflareaccess.com',ACCESS_AUD:'test'}
   let store=new Store({storage},env)
   const admin='https://sistemamoodchiliar.com', client='https://'+signingHost
+  env.ASSETS={fetch:async request=>{
+    const path=new URL(typeof request==='string'?request:request.url).pathname
+    return path==='/firma' ? new Response('firma') : new Response(null,{status:404})
+  }}
+  for (const path of ['/firma.html','/firma'])
+    assert.equal(await (await worker.fetch(new Request(client+path),env)).text(),'firma')
+  assert.equal((await worker.fetch(new Request(client+'/app.js'),env)).status,404)
   function post(origin,action,data) {
     return new Request(origin+'/api/'+action,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(data)})
   }

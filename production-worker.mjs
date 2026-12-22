@@ -54,9 +54,10 @@ export default {
       if (request.method==='POST' && ['/api/review','/api/sign'].includes(url.pathname)) {
         return env.PROFESSIONAL_STORE.getByName('professional').fetch(request)
       }
-      if (request.method!=='GET' || !['/firma.html','/firma.js','/firma.css','/trazo.js'].includes(url.pathname))
+      if (request.method!=='GET' || !['/firma','/firma.html','/firma.js','/firma.css','/trazo.js'].includes(url.pathname))
         return new Response('No disponible.',{status:404,headers})
-      const asset=await env.ASSETS.fetch(request)
+      // Workers Assets serves firma.html at /firma. Keep the original fragment on the client.
+      const asset=await env.ASSETS.fetch(url.pathname==='/firma.html' ? new URL('/firma',url).href : request)
       const result=new Response(asset.body,asset)
       for (const [key,value] of Object.entries(headers)) result.headers.set(key,value)
       return result
