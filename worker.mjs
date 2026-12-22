@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers'
 import { createHash,timingSafeEqual } from 'node:crypto'
 import { schema,createStore } from './store.mjs'
+import { deliver,signingHost,invitationMessage } from './agreements.mjs'
 
 const responseHeaders = {
   'Cache-Control':'no-store',
@@ -11,11 +12,12 @@ const responseHeaders = {
 const json = (body,status=200) => Response.json(body,{status,headers:responseHeaders})
 const digest = value => createHash('sha256').update(value).digest()
 const maxBookingBytes = 7_020_000
-const actions = new Set(['client','trip','booking','payment','cancel','document'])
+const actions = new Set(['client','trip','booking','payment','cancel','document','agreement','review','sign','archive','revoke'])
 
 export class MoodchiliarStore extends DurableObject {
   constructor(ctx,env) {
     super(ctx,env)
+    this.mail = env
     this.storage = ctx.storage
     const sql = this.storage.sql
     sql.exec(schema)
@@ -33,7 +35,8 @@ export class MoodchiliarStore extends DurableObject {
   async fetch(request) {
     const {pathname,origin} = new URL(request.url)
     try {
-      if (request.method === 'GET' && pathname === '/api') return json(this.store.snapshot())
+      const automatic = Boolean(this.mail.RESEND_API_KEY && this.mail.AGREEMENT_FROM)
+      if (request.method === 'GET' && pathname === '/api') return json({...this.store.snapshot(),automatic})
       if (request.method === 'GET' && /^\/api\/passports\/\d+$/.test(pathname)) {
         const document = this.store.passport(Number(pathname.split('/').at(-1)))
         return document ? new Response(document.content,{headers:{
@@ -46,7 +49,9 @@ export class MoodchiliarStore extends DurableObject {
       if (request.headers.get('Origin') !== origin || request.headers.get('Content-Type') !== 'application/json') {
         return json({error:'Origen inválido.'},403)
       }
-      const limit = action === 'booking' ? maxBookingBytes : 16384
+      if (action==='agreement' && this.mail.SIGNING_HOST!==signingHost)
+        return json({error:'Falta configurar el dominio de firma.'},503)
+      const limit = action === 'booking' ? maxBookingBytes : ['agreement','sign'].includes(action) ? 80000 : 16384
       const parts = []
       let size = 0
       const reader = request.body?.getReader()
@@ -62,7 +67,17 @@ export class MoodchiliarStore extends DurableObject {
       parts.push(decoder.decode())
       const input = JSON.parse(parts.join(''))
       if (!input || typeof input !== 'object' || Array.isArray(input)) return json({error:'Solicitud inválida.'},400)
+      if (action==='agreement' && input.mode!==(automatic?'automatic':'draft'))
+        return json({error:'Cambió el modo de envío. Recarga la página.'},409)
       const result = this.storage.transactionSync(()=>this.store.save(action,input))
+      if (action==='agreement') {
+        if (!automatic) return json({ok:true,draft:invitationMessage(result)})
+        if (!await deliver(result,this.mail)) {
+          this.store.revokeToken(result.token)
+          return json({error:'No se confirmó el envío. El enlace se anuló. Actualiza la página y vuelve a intentarlo.'},502)
+        }
+        return json({ok:true})
+      }
       return json({ok:true,...result})
     } catch (error) {
       const invalid = error instanceof RangeError || error instanceof SyntaxError

@@ -1,5 +1,58 @@
 # Moodchiliar Travels
 
+## Firma de acuerdos desde el correo
+
+En **Reservas → Detalle → Preparar acuerdo**, verifica titular, correo, fechas,
+viajeros y precio. Pega las condiciones aprobadas. El sistema guarda esa versión
+del texto. Cada solicitud reemplaza el enlace anterior, incluso si el proveedor
+rechaza el nuevo envío. Recarga la reserva para consultar el estado, anular
+el enlace o descargar una copia HTML que incluye el trazo y se puede imprimir.
+Las versiones firmadas se conservan.
+
+El cliente abre el enlace, revisa el texto, escribe el nombre del titular,
+firma con el dedo y confirma su aceptación. Puede deshacer un trazo, borrar
+la firma antes del envío e imprimir o guardar en PDF antes de cerrar.
+La firma se guarda en la tabla `agreement_signatures` junto al identificador
+del acuerdo de la reserva. El historial previo sin trazo sigue disponible.
+El enlace admite una firma durante siete días. Quien reciba un enlace reenviado
+podría firmar porque el nombre figura en el documento. Este flujo registra
+aceptación electrónica simple y no verifica la identidad con un certificado.
+
+### Pruebas y publicación
+
+Ejecuta `node --test` para probar SQLite y el envío simulado. Con `npm start`,
+la acción genera una vista previa local. Usa datos ficticios. La aplicación
+local guarda los acuerdos en la base que se esté usando.
+
+Para incluir la prueba de integración con Cloudflare, ejecuta `node --test`
+con `MOOD_RUNTIME_TEST=1` y con `miniflare` y `esbuild` disponibles en
+`node_modules` o en `NODE_PATH`. La prueba usa una carpeta temporal,
+envía dos solicitudes de firma simultáneas y reinicia el simulador para
+comprobar que el documento y el trazo se recuperan desde el disco.
+
+Para el Worker profesional de Cloudflare, antes de publicar:
+
+1. Sin credenciales de envío, **Preparar correo** crea un enlace personal y
+   **Abrir correo** prepara un borrador en la aplicación del operador. El operador
+   debe enviarlo. No se conserva el enlace en texto claro en la base de datos.
+   Para activar el envío automático, verifica el dominio remitente en Resend y desactiva el seguimiento de
+   clics para preservar el enlace personal. Configura los secretos del Worker
+   con `npx wrangler secret put RESEND_API_KEY --config wrangler.production.jsonc`
+   y `npx wrangler secret put AGREEMENT_FROM --config wrangler.production.jsonc`.
+   Usa una clave limitada a envíos y una dirección verificada como remitente.
+   Conserva el secreto existente `ACCESS_EMAILS`.
+2. Comprueba que el subdominio `firma.sistemamoodchiliar.com` esté disponible.
+   La configuración de producción lo asigna al mismo Worker. Mantén el panel
+   en Cloudflare Access. El subdominio de firma solo sirve los cuatro archivos
+   de firma y los POST de consulta y aceptación. No publiques el servidor local.
+3. Tras autorizar la publicación, despliega con
+   `npx wrangler deploy --config wrangler.production.jsonc`. Comprueba sin sesión
+   que el panel requiera acceso, que el subdominio de firma devuelva 404 en
+   `/api` y que `/firma.html` sin enlace no muestre ningún acuerdo.
+4. Con una reserva ficticia y una dirección de prueba autorizada, confirma
+   la recepción, la firma, el bloqueo del segundo intento y el historial.
+   El aviso de envío indica aceptación por el proveedor, sin confirmar entrega.
+
 Sistema administrativo local en español para clientes, salidas, reservas y cobros.
 
 ## Inicio

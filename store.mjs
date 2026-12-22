@@ -1,6 +1,8 @@
 import { Buffer } from 'node:buffer'
+import { agreements,agreementSchema } from './agreements.mjs'
 
 export const schema = `
+  ${agreementSchema}
   CREATE TABLE IF NOT EXISTS clients (id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL, email TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS trips (id INTEGER PRIMARY KEY, destination TEXT NOT NULL, departure TEXT NOT NULL, return_date TEXT NOT NULL, capacity INTEGER NOT NULL, notes TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS bookings (id INTEGER PRIMARY KEY, client INTEGER NOT NULL REFERENCES clients(id), trip INTEGER NOT NULL REFERENCES trips(id), pax INTEGER NOT NULL, currency TEXT NOT NULL, amount INTEGER NOT NULL, due TEXT NOT NULL, notes TEXT NOT NULL, cancelled INTEGER NOT NULL DEFAULT 0);
@@ -11,6 +13,7 @@ export const schema = `
 const today = () => new Intl.DateTimeFormat('en-CA', {timeZone:'America/Costa_Rica', dateStyle:'short'}).format(new Date())
 
 export function createStore({list,get,run}) {
+  const contracts = agreements({get,run})
   function check(condition, message) { if (!condition) throw new RangeError(message) }
   const clean = (value, max = 300) => String(value ?? '').trim().slice(0, max)
   function required(value) { const v = clean(value); check(v, 'Completa los campos requeridos.'); return v }
@@ -31,7 +34,7 @@ export function createStore({list,get,run}) {
     check(/^\d{1,9}(\.\d{1,2})?$/.test(v), 'Ingresa un monto con hasta dos decimales.')
     return integer(Math.round(Number(v) * 100), 99_999_999_999)
   }
-  const bookings = () => list(`SELECT b.*, c.name, c.phone, t.destination, t.departure,
+  const bookings = () => list(`SELECT b.*, c.name, c.phone, c.email, t.destination, t.departure, t.return_date,
     COALESCE((SELECT SUM(amount) FROM payments WHERE booking=b.id), 0) AS paid
     FROM bookings b JOIN clients c ON c.id=b.client JOIN trips t ON t.id=b.trip ORDER BY b.due,b.id`)
   const electronicMethods = new Set(['SINPE Móvil','Transferencia','Tarjeta'])
@@ -116,6 +119,18 @@ export function createStore({list,get,run}) {
     return {document:{id:Number(result.lastInsertRowid),...content}}
   }
   function save(action, data) {
+    if (action==='agreement') return contracts.issue(data)
+    if (action==='review' || action==='sign') return contracts.access(action,data)
+    if (action==='revoke') {
+      run('UPDATE agreements SET token_hash=NULL WHERE id=? AND signed IS NULL',recordId(data.id))
+      return {}
+    }
+    if (action==='archive') {
+      const agreement=get(`SELECT a.id,a.booking,a.document,a.email,a.created,a.signer,a.signed,s.ink
+        FROM agreements a LEFT JOIN agreement_signatures s ON s.agreement=a.id WHERE a.id=?`,recordId(data.id))
+      if (agreement?.ink) agreement.ink=JSON.parse(agreement.ink)
+      return {agreement}
+    }
     if (action === 'document') return issueDocument(data)
     const id = data.id ? recordId(data.id) : null
     if (action === 'client') {
@@ -180,12 +195,13 @@ export function createStore({list,get,run}) {
       today:today(),
       clients:list('SELECT * FROM clients ORDER BY name'),
       trips:list('SELECT * FROM trips ORDER BY departure'),
-      bookings:bookings(),
+      bookings:bookings().map(b=>({...b,revision:contracts.revision(b)})),
+      agreements:list('SELECT id,booking,created,expires,signer,signed,revision,token_hash IS NOT NULL AS active FROM agreements ORDER BY id DESC'),
       passports:list('SELECT id,booking,traveler,filename FROM passports ORDER BY id'),
       payments:list('SELECT * FROM payments ORDER BY date DESC,id DESC'),
       documents:list('SELECT id,client,booking,kind,issued_on,currency,amount,document_key AS source FROM payment_documents ORDER BY id DESC')
     }
   }
   function passport(id) { return get('SELECT filename,content FROM passports WHERE id=?',id) }
-  return {save,snapshot,passport}
+  return {save,snapshot,passport,revokeToken:contracts.revokeToken}
 }
