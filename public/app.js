@@ -226,7 +226,7 @@ function agreementHistory(b) {
     const changed = row.revision!==b.revision
     const pending = !row.signed && row.active && row.expires>Date.now()
     const label = row.signed ? 'Firmado por '+row.signer+' · '+agreementDate(row.signed) :
-      !row.active ? 'Anulado' : !pending ? 'Vencido' : changed ? 'Datos modificados' : 'Pendiente hasta '+agreementDate(row.expires)
+      !row.active ? 'Anulado' : !pending ? 'Vencido' : changed ? 'Datos modificados' : 'Pendiente de firma hasta '+agreementDate(row.expires)
     return `<li>#${row.id} · ${esc(label)}${changed && row.signed ? ' (versión anterior)' : ''}
       <div class="row-actions">${action('Ver acuerdo','archive',row.id)}
       ${pending ? action('Anular enlace','revoke',row.id) : ''}</div></li>`
@@ -271,10 +271,11 @@ function edit(type,id,clientId) {
       <input type="hidden" name="revision" value="${esc(b.revision)}">
       <input type="hidden" name="email" value="${esc(client.email)}">
       <input type="hidden" name="mode" value="${state.automatic?'automatic':'draft'}">
-      <label>Condiciones del servicio<textarea name="terms" rows="10" required maxlength="12000" placeholder="Pega aquí el texto aprobado para esta reserva."></textarea></label>
+      ${!state.automatic && !localPreview ? '<p><strong>1 de 2 · Crear el enlace</strong><br>Completa las condiciones. En el siguiente paso tendrás que enviar el mensaje desde tu correo.</p>' : ''}
+      <label>Condiciones del servicio (obligatorias)<textarea name="terms" rows="7" required maxlength="12000" placeholder="Pega aquí el texto aprobado para esta reserva."></textarea></label>
       <small>El enlace vence en 7 días y reemplaza cualquier enlace pendiente. Las firmas anteriores se conservan.</small>`,id)
     form.querySelector('[type=submit]').textContent = localPreview ? 'Crear prueba sin enviar correo' :
-      state.automatic ? 'Enviar por correo' : 'Preparar correo'
+      state.automatic ? 'Enviar por correo' : 'Crear enlace y preparar borrador'
   }
   if (type === 'clientProfile') {
     const client = state.clients.find(item=>item.id===id)
@@ -611,10 +612,25 @@ form.addEventListener('submit',async event => {
         el('#notice').textContent = 'Enlace creado. Envía el correo desde tu aplicación.'
         const {to,subject,text}=result.draft
         const href='mailto:'+encodeURIComponent(to[0]).replace('%40','@')+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(text)
-        openDialog('Enviar acuerdo al titular','',`<p>Para <strong>${esc(to[0])}</strong></p>
-          <p>Abre tu aplicación de correo y pulsa Enviar. También puedes copiar el mensaje antes de cerrar esta ventana. El enlace personal solo se muestra aquí.</p>
-          <a class="primary link" href="${esc(href)}">Abrir correo</a>
-          <label>Mensaje para el titular<textarea readonly rows="7">${esc(text)}</textarea></label>`)
+        openDialog('2 de 2 · Enviar desde tu correo','',`<p><strong>El correo aún no se ha enviado.</strong>
+          Abre el borrador y pulsa <strong>Enviar</strong> en tu aplicación.</p>
+          <p>Para <strong>${esc(to[0])}</strong><br>Asunto · ${esc(subject)}</p>
+          <a class="primary link" href="${esc(href)}">Abrir borrador de correo</a>
+          <p>Si no se abre, copia el mensaje y pégalo en un correo nuevo para el titular. Guarda el enlace antes de cerrar esta ventana.</p>
+          <label>Mensaje para el titular<textarea id="invitation-text" readonly rows="6">${esc(text)}</textarea></label>
+          <button type="button" id="copy-invitation">Copiar mensaje con enlace</button>
+          <p id="copy-result" role="status"></p>`)
+        el('#copy-invitation').onclick=async ()=>{
+          const message=el('#invitation-text'), status=el('#copy-result')
+          try {
+            await navigator.clipboard.writeText(message.value)
+            status.textContent='Mensaje copiado. Pégalo en tu correo y pulsa Enviar.'
+          } catch {
+            message.focus()
+            message.select()
+            status.textContent='Mensaje seleccionado. Usa Copiar en tu dispositivo y pégalo en tu correo.'
+          }
+        }
       } else if (result.preview) {
         el('#notice').textContent = 'Prueba local. No se envió correo.'
         openDialog('Prueba de firma','',`<a target="_blank" rel="noreferrer" href="${esc(result.preview)}">Abrir acuerdo local</a>`)
