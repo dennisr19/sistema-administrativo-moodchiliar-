@@ -17,4 +17,6 @@ button:disabled { opacity:.6 }
 .tools button { background:white; color:#07695f; padding:9px 3px; font-size:15px }
 [role=alert] { color:#a13020; margin-top:8px }
 #receipt { max-width:440px; break-inside:avoid }
+#pages img { display:block; margin:14px auto; border:1px solid #dbe8e6 }
+@media print { #pages img { break-inside:avoid; max-height:90vh; object-fit:contain } }
 @media print { button,form { display:none } main { margin:0; padding:0; border:none } }

@@ -1,4 +1,11 @@
 const width = 900, height = 400
+export function agreementPages(record) {
+  if (!record.template) return ''
+  if (record.template!=='terminos-ce246b20' || record.pages?.length!==3 ||
+      !record.pages.every(src=>typeof src==='string' && !/[^A-Za-z0-9+/=]/.test(src)))
+    throw new Error('No se pudieron cargar todas las páginas del acuerdo.')
+  return record.pages.map((src,i)=>`<img width="100%" alt="Términos y condiciones, página ${i+1} de 3" src="data:image/jpeg;base64,${src}">`).join('')
+}
 const maxPoints = 6000, maxStrokes = 100
 
 export function validInk(ink) {

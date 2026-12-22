@@ -113,6 +113,13 @@ test('Correo simulado con enlace personal y manejo de fallos',async t=>{
   assert.ok(await deliver(invitation,env))
   const message=JSON.parse(mock.mock.calls[0].arguments[1].body)
   assert.deepEqual(message.to,[invitation.email])
+  const pdf=await import('node:fs/promises').then(fs=>fs.readFile(new URL('./public/terminos-ce246b20.pdf',import.meta.url)))
+  const withPdf={...invitation,template:'terminos-ce246b20'}
+  assert.equal(await deliver(withPdf,env),false)
+  assert.ok(await deliver(withPdf,env,pdf.toString('base64')))
+  const sent=JSON.parse(mock.mock.calls[1].arguments[1].body)
+  assert.deepEqual(Buffer.from(sent.attachments[0].content,'base64'),pdf)
+  assert.ok(sent.text.includes(invitation.token))
   assert.ok(message.text.endsWith('https://firma.sistemamoodchiliar.com/firma.html#'+invitation.token))
   mock.mock.mockImplementation(async()=>new Response(null,{status:500}))
   assert.equal(await deliver(invitation,env),false)

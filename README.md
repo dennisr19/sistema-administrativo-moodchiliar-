@@ -2,9 +2,12 @@
 
 ## Firma de acuerdos desde el correo
 
-En **Reservas → Detalle → Preparar acuerdo**, verifica titular, correo, fechas,
-viajeros y precio. Pega las condiciones aprobadas. El sistema guarda esa versión
-del texto. Cada solicitud reemplaza el enlace anterior, incluso si el proveedor
+En **Reservas → Detalle**, verifica titular, correo, fechas, viajeros y precio.
+Con Resend configurado, **Enviar acuerdo** adjunta el PDF aprobado de tres páginas
+y envía el enlace para firmar. Sin credenciales, **Preparar acuerdo** ofrece un
+borrador manual con el enlace. Las tres páginas se muestran antes de la firma.
+Conserva los archivos de cada versión en el despliegue para consultar el historial.
+Cada solicitud reemplaza el enlace anterior, incluso si el proveedor
 rechaza el nuevo envío. Recarga la reserva para consultar el estado, anular
 el enlace o descargar una copia HTML que incluye el trazo y se puede imprimir.
 Las versiones firmadas se conservan.

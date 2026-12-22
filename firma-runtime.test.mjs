@@ -16,6 +16,11 @@ test('Cloudflare local: firma concurrente, aislamiento y persistencia en disco',
   const directory=await mkdtemp(join(tmpdir(),'mood-firma-'))
   const options={
     cf:false,host:'127.0.0.1',
+    serviceBindings:{ASSETS:async request=>{
+      const path=new URL(request.url).pathname
+      if (!/^\/terminos-ce246b20\.(pdf|json)$/.test(path)) return new Response(null,{status:404})
+      return new Response(await readFile(new URL('./public'+path,import.meta.url)))
+    }},
     modules:true,script:bundle.outputFiles[0].text,compatibilityDate:config.compatibility_date,
     compatibilityFlags:config.compatibility_flags,bindings:config.vars,
     durableObjects:{PROFESSIONAL_STORE:{className:config.durable_objects.bindings[0].class_name,useSQLite:true}},
@@ -50,12 +55,13 @@ test('Cloudflare local: firma concurrente, aislamiento y persistencia en disco',
     new_capacity:10,pax:1,due:'2029-12-01',currency:'USD',amount:500})
   const snapshot=await internal('/api')
   const {draft}=await internal('/api/agreement',{id:booking.bookingId,email,mode:'draft',
-    revision:snapshot.bookings[0].revision,terms:'Prueba de firma táctil'})
+    revision:snapshot.bookings[0].revision,template:'terminos-ce246b20'})
   const token=new URL(draft.text.split('\n').at(-1)).hash.slice(1)
   const review=await (await publicPost('review',{token})).json()
-  assert.match(review.document,/Prueba de firma táctil/)
+  assert.match(review.document,/Términos y Condiciones/)
+  assert.equal(review.pages.length,3)
   const ink=[[10,20,100,80,130,20],[30,90,320,90]]
-  const payload={token,accept:true,signer:'Ana Prueba',ink}
+  const payload={token,accept:true,signer:'Ana Prueba',ink,template:review.template}
   const responses=await Promise.all([publicPost('sign',payload),publicPost('sign',payload)])
   assert.deepEqual(responses.map(r=>r.status).sort(),[200,400])
   await mf.dispose()
@@ -63,6 +69,7 @@ test('Cloudflare local: firma concurrente, aislamiento y persistencia en disco',
   const {agreement}=await internal('/api/archive',{id:review.id})
   assert.equal(agreement.booking,booking.bookingId)
   assert.equal(agreement.document,review.document)
+  assert.deepEqual(agreement.pages,review.pages)
   assert.deepEqual(agreement.ink,ink)
   assert.equal((await publicPost('review',{token})).status,400)
 })

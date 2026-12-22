@@ -1,5 +1,5 @@
 import { createReports } from './reports.js'
-import { inkSvg } from './trazo.js'
+import { inkSvg,agreementPages } from './trazo.js'
 
 const el = selector => document.querySelector(selector)
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]))
@@ -231,7 +231,12 @@ function agreementHistory(b) {
       <div class="row-actions">${action('Ver acuerdo','archive',row.id)}
       ${pending ? action('Anular enlace','revoke',row.id) : ''}</div></li>`
   })
-  return '<h3>Acuerdos de servicios</h3>'+(!b.cancelled ? action('Preparar acuerdo','agreement',b.id) : '')+
+  const email=state.clients.find(c=>c.id===b.client)?.email
+  const control=state.automatic && email ?
+    `<p>Para <strong>${esc(email)}</strong><br><a target="_blank" rel="noopener" href="/terminos-ce246b20.pdf">Ver PDF de 3 páginas</a> · Enlace válido por 7 días</p>
+    ${rows.some(r=>r.active && r.expires>Date.now())?'<p>Al enviar se reemplazará el enlace pendiente.</p>':''}
+    ${action('Enviar acuerdo','sendAgreement',b.id,true)}` : action('Preparar acuerdo','agreement',b.id)
+  return '<h3>Acuerdos de servicios</h3>'+(!b.cancelled ? control : '')+
     (items.length ? '<ul>'+items.join('')+'</ul>' : '<p>Sin acuerdos registrados.</p>')
 }
 async function viewAgreement(id) {
@@ -242,7 +247,7 @@ async function viewAgreement(id) {
     const record = a.document+'\n\nAcuerdo #'+a.id+' · '+a.email+' · Creado el '+agreementDate(a.created)+
       (a.signed ? '\nFirmado electrónicamente por '+a.signer+' el '+agreementDate(a.signed)+' (Costa Rica).' : '\nSin firma.')
     const signature = inkSvg(a.ink)
-    const body = `<p class="booking-notes">${esc(record)}</p>${signature}`
+    const body = `<p class="booking-notes">${esc(record)}</p>${agreementPages(a)}${signature}`
     openDialog('Acuerdo #'+id,'',`${body}
       <a download="reserva-${a.booking}-acuerdo-${id}.html" class="primary link">Descargar copia</a>`)
     const copy = `<!doctype html><html lang="es"><meta charset="utf-8">
@@ -271,11 +276,13 @@ function edit(type,id,clientId) {
       <input type="hidden" name="revision" value="${esc(b.revision)}">
       <input type="hidden" name="email" value="${esc(client.email)}">
       <input type="hidden" name="mode" value="${state.automatic?'automatic':'draft'}">
-      ${!state.automatic && !localPreview ? '<p><strong>1 de 2 · Crear el enlace</strong><br>Completa las condiciones. En el siguiente paso tendrás que enviar el mensaje desde tu correo.</p>' : ''}
-      <label>Condiciones del servicio (obligatorias)<textarea name="terms" rows="7" required maxlength="12000" placeholder="Pega aquí el texto aprobado para esta reserva."></textarea></label>
+      <input type="hidden" name="template" value="terminos-ce246b20">
+      <p><a href="/terminos-ce246b20.pdf" target="_blank" rel="noopener">Ver términos y condiciones · PDF de 3 páginas</a></p>
+      <p>${state.automatic?'El titular recibirá el PDF adjunto y un enlace para firmar al final del documento.':
+        localPreview?'Prueba local sin correo.':'Envío manual. El enlace abre las tres páginas y la firma. Envía el borrador desde tu correo.'}</p>
       <small>El enlace vence en 7 días y reemplaza cualquier enlace pendiente. Las firmas anteriores se conservan.</small>`,id)
     form.querySelector('[type=submit]').textContent = localPreview ? 'Crear prueba sin enviar correo' :
-      state.automatic ? 'Enviar por correo' : 'Crear enlace y preparar borrador'
+      state.automatic ? 'Enviar acuerdo' : 'Crear enlace y preparar borrador'
   }
   if (type === 'clientProfile') {
     const client = state.clients.find(item=>item.id===id)
@@ -545,6 +552,12 @@ document.addEventListener('click', event => {
   const button = event.target.closest('[data-action]')
   if (!button) return
   const {action:type,id} = button.dataset
+  if (type==='sendAgreement') {
+    button.disabled=true
+    edit('agreement',Number(id))
+    if (form.dataset.type==='agreement' && state.automatic) form.requestSubmit()
+    return
+  }
   if (type.startsWith('report-')) {
     const command = type.slice(7)
     if (command === 'export') { reports.exportCsv(state); return }

@@ -1,5 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { validInk } from './public/trazo.js'
+export const termsId='terminos-ce246b20'
+export const termsHash='ce246b20b7e1a6a3b12c22989dbc9c8a182e8aa8c6b594e2987c66b6b71cb73b'
 
 export const agreementSchema = `
 CREATE TABLE IF NOT EXISTS agreements (
@@ -9,6 +11,9 @@ CREATE TABLE IF NOT EXISTS agreements (
   signer TEXT, signed INTEGER
 );
 CREATE INDEX IF NOT EXISTS agreements_booking ON agreements(booking);
+CREATE TABLE IF NOT EXISTS agreement_templates (
+  agreement INTEGER PRIMARY KEY REFERENCES agreements(id), template TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS agreement_signatures (
   agreement INTEGER PRIMARY KEY REFERENCES agreements(id), ink TEXT NOT NULL
 );
@@ -28,7 +33,9 @@ export function agreements({get,run}) {
     check(b && b.email===input.email && /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(b.email),
       'Verifica el correo del titular y actualiza la reserva.')
     check(input.revision===revision(b), 'La reserva cambió. Actualiza la página.')
-    const terms = typeof input.terms==='string' && input.terms.trim()
+    check(!input.template || input.template===termsId,'Actualiza la plantilla del acuerdo.')
+    const terms = input.template ? 'Términos y Condiciones de Moodchiliar Travels · Versión 2.0 · 3 páginas' :
+      typeof input.terms==='string' && input.terms.trim()
     check(terms && terms.length<=12000,'Completa las condiciones del acuerdo.')
     const document = [
       'Moodchiliar Travels · Acuerdo de servicios',
@@ -41,9 +48,10 @@ export function agreements({get,run}) {
     const created = Date.now()
     const expires = created+7*86400000
     run('UPDATE agreements SET token_hash=NULL WHERE booking=? AND signed IS NULL',b.id)
-    run(`INSERT INTO agreements(booking,email,document,revision,token_hash,created,expires)
+    const issued=run(`INSERT INTO agreements(booking,email,document,revision,token_hash,created,expires)
       VALUES(?,?,?,?,?,?,?)`,b.id,b.email,document,input.revision,digest(token),created,expires)
-    return {token,email:b.email}
+    if (input.template) run('INSERT INTO agreement_templates(agreement,template) VALUES(?,?)',Number(issued.lastInsertRowid),termsId)
+    return {token,email:b.email,template:input.template}
   }
   function access(action,input) {
     check(typeof input.token==='string' && /^[a-f0-9]{64}$/.test(input.token),'Enlace inválido.')
@@ -52,7 +60,9 @@ export function agreements({get,run}) {
     check(b && !row.signed && row.expires>Date.now() && row.revision===revision(b),
       'Enlace vencido, sustituido o ya firmado. Contacta a Moodchiliar Travels.')
     const {document,expires,id} = row
-    if (action==='review') return {document,expires,id}
+    const template=get('SELECT template FROM agreement_templates WHERE agreement=?',id)?.template
+    if (action==='review') return {document,expires,id,template}
+    check(!template || input.template===template,'Abre el enlace de nuevo y revisa las tres páginas.')
     const signer = typeof input.signer==='string' && input.signer.trim()
     check(action==='sign' && input.accept===true && signer && signer.length<=300 &&
       signer.normalize().toLowerCase()===b.name.normalize().toLowerCase(),
@@ -79,11 +89,17 @@ export function invitationMessage({email,token}) {
   const text = 'Moodchiliar Travels te invita a revisar y firmar el acuerdo de servicios. El enlace es personal y vence en 7 días. No lo compartas.\n\n'+link
   return {to:[email],subject:'Moodchiliar Travels · Acuerdo de servicios',text}
 }
-export async function deliver(invitation,env) {
+export async function deliver(invitation,env,attachment) {
   try {
+    if (invitation.template && !attachment) return false
+    const message=invitationMessage(invitation)
+    if (attachment) {
+      message.attachments=[{filename:'Acuerdo-Moodchiliar.pdf',content:attachment}]
+      message.text='Adjuntamos los términos y condiciones de tu reserva. Para firmar con el dedo, abre el enlace y ve al final de las tres páginas.\n\n'+message.text
+    }
     const response = await fetch('https://api.resend.com/emails',{
       method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json'},
-      body:JSON.stringify({from:env.AGREEMENT_FROM,...invitationMessage(invitation)})
+      body:JSON.stringify({from:'Moodchiliar Travels <'+env.AGREEMENT_FROM+'>',...message})
     })
     return response.ok && !!(await response.json()).id
   } catch { return false }

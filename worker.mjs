@@ -1,7 +1,8 @@
 import { DurableObject } from 'cloudflare:workers'
 import { createHash,timingSafeEqual } from 'node:crypto'
 import { schema,createStore } from './store.mjs'
-import { deliver,signingHost,invitationMessage } from './agreements.mjs'
+import { deliver,signingHost,invitationMessage,termsId,termsHash } from './agreements.mjs'
+import { Buffer } from 'node:buffer'
 
 const responseHeaders = {
   'Cache-Control':'no-store',
@@ -69,10 +70,23 @@ export class MoodchiliarStore extends DurableObject {
       if (!input || typeof input !== 'object' || Array.isArray(input)) return json({error:'Solicitud inválida.'},400)
       if (action==='agreement' && input.mode!==(automatic?'automatic':'draft'))
         return json({error:'Cambió el modo de envío. Recarga la página.'},409)
+      const asset=async ext=>{
+        const response=await this.mail.ASSETS.fetch(origin+'/'+termsId+'.'+ext)
+        if (!response.ok) throw new RangeError('No se pudo cargar el acuerdo de servicios.')
+        return response
+      }
+      let attachment
+      if (action==='agreement' && input.template===termsId) {
+        const pdf=Buffer.from(await (await asset('pdf')).arrayBuffer())
+        if (digest(pdf).toString('hex')!==termsHash) throw new RangeError('No se pudo verificar el PDF original.')
+        if (automatic) attachment=pdf.toString('base64')
+      }
       const result = this.storage.transactionSync(()=>this.store.save(action,input))
+      const record=action==='review'?result:action==='archive'?result.agreement:null
+      if (record?.template===termsId) record.pages=await (await asset('json')).json()
       if (action==='agreement') {
         if (!automatic) return json({ok:true,draft:invitationMessage(result)})
-        if (!await deliver(result,this.mail)) {
+        if (!await deliver(result,this.mail,attachment)) {
           this.store.revokeToken(result.token)
           return json({error:'No se confirmó el envío. El enlace se anuló. Actualiza la página y vuelve a intentarlo.'},502)
         }

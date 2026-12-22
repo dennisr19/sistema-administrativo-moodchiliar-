@@ -5,7 +5,7 @@ export class MoodchiliarProfessionalStore extends MoodchiliarStore {}
 const hostname = 'sistemamoodchiliar.com'
 const headers = {
   'Cache-Control':'no-store',
-  'Content-Security-Policy':"default-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'Content-Security-Policy':"default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'",
   'X-Content-Type-Options':'nosniff',
   'Referrer-Policy':'no-referrer'
 }

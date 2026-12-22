@@ -126,8 +126,9 @@ export function createStore({list,get,run}) {
       return {}
     }
     if (action==='archive') {
-      const agreement=get(`SELECT a.id,a.booking,a.document,a.email,a.created,a.signer,a.signed,s.ink
-        FROM agreements a LEFT JOIN agreement_signatures s ON s.agreement=a.id WHERE a.id=?`,recordId(data.id))
+      const agreement=get(`SELECT a.id,a.booking,a.document,a.email,a.created,a.signer,a.signed,s.ink,t.template
+        FROM agreements a LEFT JOIN agreement_signatures s ON s.agreement=a.id
+        LEFT JOIN agreement_templates t ON t.agreement=a.id WHERE a.id=?`,recordId(data.id))
       if (agreement?.ink) agreement.ink=JSON.parse(agreement.ink)
       return {agreement}
     }
