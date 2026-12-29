@@ -80,14 +80,17 @@ de marca compartida a nivel de cuenta y conserva su formulario nativo.
 
 ## Factura electrónica
 
-El módulo Factura electrónica emite el comprobante v4.4 de cada abono por medio de
-[Almendro](https://fe.almendro.cr), que lo firma, lo envía a Hacienda y, cuando se acepta, manda el PDF y
-el XML al correo del cliente. El monto del abono se toma con el IVA incluido.
+El módulo Factura electrónica emite el comprobante v4.4 de cada abono por medio de la API de GTI, que lo
+firma, lo envía a Hacienda y lo manda al correo del cliente. El monto del abono se toma con el IVA incluido.
 
-1. En Almendro, registra la empresa, sube la llave criptográfica de Hacienda y crea un token de API.
-2. Guarda el token como secreto: `npx wrangler secret put ALMENDRO_TOKEN --config wrangler.production.jsonc`.
-3. En el sistema, completa Datos fiscales (actividad económica, CABYS e IVA) con tu contador.
+1. Pide a GTI (integraciones@gticr.com) el número de cuenta, el usuario y la clave de integración, y un ambiente de pruebas.
+2. Guárdalos como secretos con `npx wrangler secret put NOMBRE --config wrangler.production.jsonc`, uno por
+   cada nombre: `GTI_ACCOUNT`, `GTI_USER` y `GTI_PASSWORD`.
+3. En el sistema, completa Datos fiscales: actividad económica, CABYS e IVA con tu contador, y la sucursal y
+   terminal que asignó GTI.
 
-Mientras la variable `EINVOICE_ENVIRONMENT` no valga `production`, todo se emite en el ambiente de pruebas,
-sin valor fiscal y sin correo al cliente. Las pruebas usan la llave de pruebas de Hacienda. En la versión local, ambas se leen como variables de entorno.
-El sistema no emite notas de crédito: una factura aceptada se anula desde Almendro.
+Mientras la variable `EINVOICE_ENVIRONMENT` no valga `production`, todo se envía al ambiente de pruebas de GTI,
+sin valor fiscal. En la versión local, los cuatro valores se leen como variables de entorno.
+
+Si GTI no responde, la factura queda Sin confirmar y no se reenvía sola, porque podría duplicarse. Verificar la
+busca en GTI. Una factura aceptada se anula desde el portal de GTI con una nota de crédito.
