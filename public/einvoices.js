@@ -1,5 +1,5 @@
-const labels = {unconfirmed:'Sin confirmar',pending:'En Hacienda',sent:'En Hacienda',accepted:'Aceptada',rejected:'Rechazada',error:'No emitida',cancelled:'Anulada'}
-const reusable = new Set(['rejected','error'])
+const labels = {unconfirmed:'Sin confirmar',pending:'En Hacienda',sent:'En Hacienda',accepted:'Aceptada',rejected:'Rechazada',error:'Sin respuesta de Hacienda',draft:'Sin firmar',invalid:'No emitida',cancelled:'Anulada'}
+const reusable = new Set(['invalid','rejected','cancelled'])
 const idTypes = [['01','Cédula física'],['02','Cédula jurídica'],['03','DIMEX'],['04','NITE'],['05','Pasaporte (extranjero)']]
 const taxOptions = [['08','13 % (tarifa general)'],['10','Exento']]
 const cabysUrl = 'https://www.bccr.fi.cr/indicadores-economicos/cat%C3%A1logo-de-bienes-y-servicios'
@@ -22,7 +22,7 @@ export function createEinvoiceView({esc,money,dateText,action,table,panel,matche
     const notes = []
     if (!connected) notes.push('Falta conectar la cuenta del proveedor de factura electrónica. Mientras tanto no se puede emitir.')
     if (!settings) notes.push('Completa los datos fiscales con la información de tu contador.')
-    if (environment==='sandbox') notes.push('Ambiente de pruebas: estas facturas no tienen valor fiscal.')
+    if (environment==='sandbox') notes.push('Ambiente de pruebas: estas facturas no tienen valor fiscal y no se envían por correo.')
     return `${notes.map(text=>`<p class="empty einvoice-note">${text}</p>`).join('')}
       <div class="row-actions einvoice-note">${action('Datos fiscales','einvoiceSettings','',!settings)}</div>`
   }
@@ -41,9 +41,9 @@ export function createEinvoiceView({esc,money,dateText,action,table,panel,matche
       `<strong>${esc(item.name)}</strong><small>${esc(item.email)} · Reserva #${item.booking}</small>`,
       money(item.amount,item.currency),
       `<span class="badge ${item.status==='accepted' ? 'paid' : reusable.has(item.status) ? 'late' : ''}">${labels[item.status] || esc(item.status)}</span>
-        <small>${esc(item.message || (item.status==='accepted' ? 'El proveedor la envía al correo del cliente.' : ''))}${item.environment==='sandbox' ? ' Prueba, sin valor fiscal.' : ''}</small>`,
-      `<div class="row-actions">${item.status==='unconfirmed' ? action('Reintentar','einvoiceRetry',item.id,true) : ''}
-        ${['pending','sent'].includes(item.status) ? action('Actualizar estado','einvoiceRefresh',item.id) : ''}
+        <small>${esc(item.message || (item.status==='accepted' && item.environment==='production' ? 'Enviada al correo del cliente.' : ''))}${item.environment==='sandbox' ? ' Prueba, sin valor fiscal.' : ''}</small>`,
+      `<div class="row-actions">${['unconfirmed','draft','error'].includes(item.status) ? action('Reintentar','einvoiceRetry',item.id,true) : ''}
+        ${['pending','sent','accepted'].includes(item.status) ? action('Actualizar estado','einvoiceRefresh',item.id) : ''}
         ${item.voucher_key ? `<a class="link" href="/api/einvoices/${item.id}/pdf" download>PDF</a><a class="link" href="/api/einvoices/${item.id}/xml" download>XML</a>` : ''}</div>`]),
       'Todavía no hay facturas electrónicas.')
     return setup()+panel('Pagos por facturar',pending)+panel('Facturas electrónicas',history)
@@ -71,18 +71,20 @@ export function createEinvoiceView({esc,money,dateText,action,table,panel,matche
       <div class="form-grid">${select('Tipo de identificación','id_type',idTypes)}
       ${field('Número de identificación','id_number','text','','required maxlength="30"')}</div>
       ${field('Correo donde recibe la factura','email','email',client?.email,'required maxlength="150"')}
-      ${field('Dirección (obligatoria para extranjeros)','address','text','','maxlength="250"')}</fieldset>
+      ${field('Dirección (solo extranjeros, opcional)','address','text','','maxlength="250"')}</fieldset>
       <fieldset><legend>Factura</legend>${field('Descripción del servicio','detail','text','Servicios de viaje a '+b.destination,'required maxlength="200"')}
       ${b.currency==='USD' ? field('Tipo de cambio de venta del dólar (₡)','exchange_rate','number','','required min="100" max="2000" step="0.01"') : ''}
       <div class="form-grid">${fiscalFields(data.einvoicing.settings)}</div></fieldset>
-      ${data.einvoicing.environment==='sandbox' ? '<p class="empty">Ambiente de pruebas: sin valor fiscal.</p>' : '<p class="empty">Al emitirla queda registrada en Hacienda. Para anularla hace falta una nota de crédito.</p>'}`)
+      ${data.einvoicing.environment==='sandbox' ? '<p class="empty">Ambiente de pruebas: sin valor fiscal y sin correo al cliente.</p>' : '<p class="empty">Al emitirla queda registrada en Hacienda. Para anularla hace falta una nota de crédito.</p>'}`)
     document.querySelector('dialog form [type=submit]').textContent = 'Emitir y enviar al cliente'
   }
   function describe(item) {
-    if (item.status==='accepted') return 'Hacienda aceptó la factura. El proveedor la envía a '+item.email+'.'
+    const delivery = item.environment==='production' ? 'Almendro la envía a '+item.email+'.' : 'Es una prueba: no se envía correo.'
+    if (item.status==='accepted') return 'Hacienda aceptó la factura. '+delivery
+    if (item.status==='cancelled') return 'La factura fue anulada.'
     if (reusable.has(item.status)) return 'La factura no se emitió: '+(item.message || labels[item.status])
-    if (item.status==='unconfirmed') return item.message
-    return 'Factura enviada a Hacienda. Al aceptarla, el proveedor la envía a '+item.email+'.'
+    if (['unconfirmed','draft','error'].includes(item.status)) return item.message
+    return 'Factura en trámite con Hacienda. '+(item.environment==='production' ? 'Al aceptarla, '+delivery : delivery)
   }
   async function submit(type,payload) {
     if (type==='einvoiceSettings') {

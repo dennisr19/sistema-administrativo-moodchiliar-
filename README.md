@@ -89,5 +89,5 @@ el XML al correo del cliente. El monto del abono se toma con el IVA incluido.
 3. En el sistema, completa Datos fiscales (actividad económica, CABYS e IVA) con tu contador.
 
 Mientras la variable `EINVOICE_ENVIRONMENT` no valga `production`, todo se emite en el ambiente de pruebas,
-sin valor fiscal. En la versión local, ambas se leen como variables de entorno.
+sin valor fiscal y sin correo al cliente. Las pruebas usan la llave de pruebas de Hacienda. En la versión local, ambas se leen como variables de entorno.
 El sistema no emite notas de crédito: una factura aceptada se anula desde Almendro.

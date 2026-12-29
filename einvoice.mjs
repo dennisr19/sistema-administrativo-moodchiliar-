@@ -15,9 +15,11 @@ const idRules = {
   '04':[/^\d{10}$/,'El NITE lleva 10 dígitos.'],
   '05':[/^[A-Z0-9]{5,20}$/,'El pasaporte lleva de 5 a 20 letras o números.']
 }
-const remoteStatuses = new Set(['pending','sent','accepted','rejected','error','cancelled'])
-// Un comprobante en estos estados no tiene valor fiscal: el abono se puede volver a facturar.
-export const closedWithoutValue = ['rejected','error']
+const remoteStatuses = new Set(['draft','pending','sent','accepted','rejected','error','cancelled'])
+// Solo en estos estados se puede volver a facturar el abono. 'invalid' es local: el proveedor no aceptó los datos.
+// 'draft' y 'error' no entran: el comprobante ya existe en el proveedor y se reenvía, porque Hacienda podría tenerlo.
+const reusable = "('invalid','rejected','cancelled')"
+const resendable = ['draft','error']
 
 const check = (condition,message) => { if (!condition) throw new RangeError(message) }
 const clean = (value,max=300) => String(value ?? '').trim().slice(0,max)
@@ -33,7 +35,6 @@ export function buildVoucher({payment,booking,input,reference,now=new Date()}) {
   const email = clean(input.email,150).toLowerCase()
   check(/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email),'Ingresa un correo válido, sin tildes ni eñes. Ahí le llega la factura al cliente.')
   const address = clean(input.address,250)
-  check(idType!=='05' || address.length>=5,'Para clientes extranjeros, Hacienda exige la dirección.')
   const activity = clean(input.activity), cabys = clean(input.cabys)
   checkFiscal(activity,cabys,input.tax)
   const detail = clean(input.detail,200)
@@ -49,12 +50,12 @@ export function buildVoucher({payment,booking,input,reference,now=new Date()}) {
   const body = {
     voucher_type:'01',situation:'1',issued_at:local,issuer_activity_code:activity,sale_condition:'01',
     currency_code:booking.currency,exchange_rate:decimals(rate),external_reference:reference,
-    payment_methods:[code ? {tipo:code} : {tipo:'99',descripcion:'Otro medio de pago'}],
-    receiver:{id_type:idType,id_number:idNumber,name,emails:[email],...(idType==='05' ? {address} : {})},
+    payment_methods:[code ? {tipo:code} : {tipo:'99',otroDetalle:'Otro medio de pago'}],
+    receiver:{id_type:idType,id_number:idNumber,name,emails:[email],...(idType==='05' && address ? {address} : {})},
     line_items:[{
       line_number:1,cabys_code:cabys,detail,quantity:'1.000',unit_of_measure:'Sp',
       unit_price:decimals(subtotal),total_amount:decimals(subtotal),sub_total:decimals(subtotal),base_imponible:decimals(subtotal),
-      taxes:[{codigo:'01',codigoTarifa:input.tax,tarifa:percent,monto:decimals(tax)}],
+      taxes:[{codigo:'01',codigoTarifa:input.tax,tarifa:percent.toFixed(2),monto:decimals(tax)}],
       impuesto_neto:decimals(tax),total_line_amount:decimals(subtotal+tax)
     }]
   }
@@ -85,15 +86,27 @@ export function createEinvoices({list,get,run,transaction,token,environment,requ
       headers:{Accept:'application/json',Authorization:'Bearer '+token,...options.headers}})
   }
   function reason(body,fallback) {
-    const errors = body?.errors && typeof body.errors==='object' ? Object.values(body.errors).flat().filter(item=>typeof item==='string') : []
+    // Los errores de estructura o de firma traen el motivo en message; los de validación, uno por campo.
+    const errors = !body?.errors?.xsd && !body?.errors?.signature && body?.errors && typeof body.errors==='object' ? Object.values(body.errors).flat().filter(item=>typeof item==='string') : []
     return clean(errors.join(' ') || body?.message || fallback,600)
   }
   function applyRemote(id,data) {
     const status = remoteStatuses.has(data?.status) ? data.status : 'pending'
-    const detail = data?.hacienda_message ?? data?.hacienda?.message ?? data?.rejection_reason ?? data?.error_message ?? ''
-    update(id,{status,message:closedWithoutValue.includes(status) ? clean(typeof detail==='string' ? detail : JSON.stringify(detail),600) : '',
+    const message = status==='rejected' ? data.hacienda?.message || 'Hacienda la rechazó sin indicar el motivo.' :
+      status==='draft' ? 'Falta firmarla. Revisa la llave criptográfica en Almendro y reintenta.' :
+      status==='error' ? 'Hacienda no respondió. Reintenta: no se duplica la factura.' : ''
+    update(id,{status,message:clean(message,600),
       ...(data?.voucher_key ? {voucher_key:clean(data.voucher_key,60)} : {}),
       ...(data?.consecutive_number ? {consecutive:clean(data.consecutive_number,30)} : {})})
+  }
+  // Averigua si la emisión llegó a completarse cuando no se recibió la clave.
+  async function recover(row) {
+    const response = await call(endpoint(row.environment)+'?external_reference='+encodeURIComponent(row.reference))
+    if (!response.ok) return false
+    const {data} = await response.json()
+    const found = (Array.isArray(data) ? data : data?.data || []).find(item=>item?.voucher_key)
+    if (found) applyRemote(row.id,found)
+    return Boolean(found)
   }
   async function send(id) {
     const row = find(id)
@@ -108,8 +121,13 @@ export function createEinvoices({list,get,run,transaction,token,environment,requ
       return view(id)
     }
     if (response.ok && body?.data?.voucher_key) applyRemote(id,body.data)
+    else if (body?.errors?.signature) {
+      // La firma falló, pero el comprobante quedó en borrador con su consecutivo.
+      update(id,{status:'unconfirmed',message:reason(body)})
+      await recover(row).catch(()=>false)
+    }
     else if (response.status>=400 && response.status<500 && ![408,409].includes(response.status)) {
-      update(id,{status:'error',message:response.status===401 ? 'La llave de la cuenta de factura electrónica no es válida.' :
+      update(id,{status:'invalid',message:response.status===401 ? 'La llave de la cuenta de factura electrónica no es válida.' :
         reason(body,'El proveedor no aceptó los datos (código '+response.status+').')})
     } else update(id,{status:'unconfirmed',message:'El proveedor no confirmó la factura. Reintenta: no se duplica.'})
     return view(id)
@@ -121,7 +139,7 @@ export function createEinvoices({list,get,run,transaction,token,environment,requ
       check(payment,'Abono no encontrado.')
       const booking = get('SELECT * FROM bookings WHERE id=?',payment.booking)
       check(booking && !booking.cancelled,'Reserva no disponible.')
-      check(!get("SELECT id FROM einvoices WHERE payment=? AND environment=? AND status NOT IN ('rejected','error')",payment.id,mode),
+      check(!get("SELECT id FROM einvoices WHERE payment=? AND environment=? AND status NOT IN "+reusable,payment.id,mode),
         'Este abono ya tiene una factura electrónica.')
       const reference = crypto.randomUUID()
       const {body,name,email,issuedAt} = buildVoucher({payment,booking,input,reference})
@@ -132,12 +150,24 @@ export function createEinvoices({list,get,run,transaction,token,environment,requ
   }
   async function retry(input) {
     const row = find(input.id)
-    check(row.status==='unconfirmed','Esta factura ya fue recibida por el proveedor.')
-    return send(row.id)
+    if (row.status==='unconfirmed') {
+      try { if (!await recover(row)) return send(row.id) }
+      catch (error) { if (error instanceof RangeError) throw error; return view(row.id) }
+    } else check(resendable.includes(row.status),'Esta factura no necesita reintento.')
+    const current = find(row.id)
+    if (!resendable.includes(current.status)) return view(row.id)
+    try {
+      // El reenvío usa el ambiente del comprobante original.
+      const response = await call(endpoint(current.environment)+'/'+encodeURIComponent(current.voucher_key)+'/resend',{method:'POST'})
+      const body = await response.json().catch(()=>null)
+      if (response.ok && body?.data) applyRemote(row.id,body.data)
+      else update(row.id,{message:reason(body,'No se pudo reenviar. Intenta en unos minutos.')})
+    } catch (error) { if (error instanceof RangeError) throw error }
+    return view(row.id)
   }
   async function refresh(input) {
     const row = find(input.id)
-    if (!row.voucher_key || !['pending','sent'].includes(row.status)) return view(row.id)
+    if (!row.voucher_key || ['rejected','cancelled'].includes(row.status)) return view(row.id)
     let response
     try { response = await call(endpoint(row.environment)+'/'+encodeURIComponent(row.voucher_key)) }
     catch (error) { if (error instanceof RangeError) throw error; return view(row.id) }
