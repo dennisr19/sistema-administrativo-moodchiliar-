@@ -1,4 +1,5 @@
 import { createReports } from './reports.js'
+import { createEinvoiceView } from './einvoices.js'
 
 const el = selector => document.querySelector(selector)
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]))
@@ -12,7 +13,8 @@ const sections = {
   clients:['Clientes','Contactos e historial de reservas.','◎'],
   reminders:['Recordatorios','Saldos vencidos, próximos a vencer y por cobrar.','◷'],
   reports:['Reportes','Analiza el rendimiento de la agencia por periodo.','▥'],
-  payments:['Pagos','Consulta los pagos recibidos y da seguimiento a los saldos pendientes.','₡']
+  payments:['Pagos','Consulta los pagos recibidos y da seguimiento a los saldos pendientes.','₡'],
+  invoices:['Factura electrónica','Emite la factura ante Hacienda y envíala al correo del cliente.','✉']
 }
 let state, filter = '', query = ''
 let active = 'home'
@@ -54,7 +56,7 @@ const paymentRows = items => table(['Fecha','Reserva','Método','Referencia','Mo
   const b = state.bookings.find(item => item.id === p.booking)
   return [dateText(p.date),`${esc(b.name)}<small>#${b.id} · ${esc(b.destination)}</small>`,esc(p.method),
     esc(p.reference || '—'),money(p.amount,b.currency),money(balance(b),b.currency),
-    `<div class="row-actions">${action('Emitir factura de pago','paymentReceipt',p.id)}${action('Ver reserva','detail',b.id)}</div>`]
+    `<div class="row-actions">${action('Emitir factura de pago','paymentReceipt',p.id)}${einvoices.paymentAction(p.id)}${action('Ver reserva','detail',b.id)}</div>`]
 }), 'Aún no hay abonos registrados.')
 
 function paymentSummary(title, count, amount, rows) {
@@ -80,6 +82,9 @@ function matches(...values) {
 }
 const panel = (title, contents) => `<article><h2>${title}</h2>${contents}</article>`
 const reports = createReports({esc,money,dateText,action,reserveRows})
+const einvoices = createEinvoiceView({esc,money,dateText,action,table,panel,matches,openDialog,refresh,
+  field:(...args)=>field(...args),select:(...args)=>select(...args),state:()=>state,
+  rerender:()=>{ if (active === 'invoices') renderContent() },notice:text=>{ el('#notice').textContent = text }})
 function renderContent() {
   if (active === 'reports') { el('#content').innerHTML = reports.render(state); return }
   const open = state.bookings.filter(b => !b.cancelled)
@@ -87,6 +92,7 @@ function renderContent() {
   const overdue = due.filter(b => b.due < state.today)
   const upcoming = state.trips.filter(t => t.departure >= state.today).sort(byDate('departure'))
   const near = due.filter(b => b.due <= addDays(state.today, 7)).sort(byDate('due'))
+  if (active === 'invoices') { el('#results').innerHTML = einvoices.render(); return }
   if (active === 'home') {
     const total = (items, value, currency) => money(items.filter(b => b.currency === currency).reduce((n,b) => n + value(b),0),currency)
     const metric = (icon,title,value,secondary) => `<div class="metric home-kpi"><span class="report-icon" aria-hidden="true">${icon}</span><p>${title}</p><strong>${value}</strong><small>${secondary}</small></div>`
@@ -469,6 +475,7 @@ function navigate() {
   filter = navigationFilter
   navigationFilter = ''
   if (state) render()
+  if (active === 'invoices') void einvoices.watch()
 }
 window.addEventListener('hashchange', navigate)
 document.addEventListener('input', event => {
@@ -498,6 +505,7 @@ document.addEventListener('click', event => {
     replacement?.focus()
     return
   }
+  if (type.startsWith('einvoice')) { void einvoices.act(type,Number(id),button); return }
   if (type==='previewInvoice') { void previewInvoice(button,Number(id)); return }
   if (type==='paymentReceipt' || type==='reservationInvoice') { void openInvoiceEditor(button,type,Number(id)); return }
   if (type==='bookingPdf' || type==='savedDocument') { void downloadBooking(button,Number(id),type); return }
@@ -524,6 +532,7 @@ form.addEventListener('submit',async event => {
   el('#error').textContent = ''
   try {
     const payload = {...Object.fromEntries(new FormData(form)),id}
+    if (einvoices.handles(type)) { await einvoices.submit(type,payload); dialog.close(); return }
     if (type==='documentDraft') {
       const {kind,id:target,revision,...fields} = payload
       const saved = await requestDocument({kind,target,fields,revision})

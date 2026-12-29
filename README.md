@@ -77,3 +77,17 @@ Para activarla, crea una plantilla de tipo Login en Cloudflare One, sección Pá
 de Access, valida y publica el HTML, y asígnala únicamente a la aplicación Moodchiliar Travels.
 Esta opción requiere Zero Trust Pay-as-you-go o Enterprise. El plan Free ofrece personalización
 de marca compartida a nivel de cuenta y conserva su formulario nativo.
+
+## Factura electrónica
+
+El módulo Factura electrónica emite el comprobante v4.4 de cada abono por medio de
+[Almendro](https://fe.almendro.cr), que lo firma, lo envía a Hacienda y, cuando se acepta, manda el PDF y
+el XML al correo del cliente. El monto del abono se toma con el IVA incluido.
+
+1. En Almendro, registra la empresa, sube la llave criptográfica de Hacienda y crea un token de API.
+2. Guarda el token como secreto: `npx wrangler secret put ALMENDRO_TOKEN --config wrangler.production.jsonc`.
+3. En el sistema, completa Datos fiscales (actividad económica, CABYS e IVA) con tu contador.
+
+Mientras la variable `EINVOICE_ENVIRONMENT` no valga `production`, todo se emite en el ambiente de pruebas,
+sin valor fiscal. En la versión local, ambas se leen como variables de entorno.
+El sistema no emite notas de crédito: una factura aceptada se anula desde Almendro.

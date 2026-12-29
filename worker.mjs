@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers'
 import { createHash,timingSafeEqual } from 'node:crypto'
 import { schema,createStore } from './store.mjs'
+import { einvoiceSchema,createEinvoices } from './einvoice.mjs'
 
 const responseHeaders = {
   'Cache-Control':'no-store',
@@ -18,22 +19,25 @@ export class MoodchiliarStore extends DurableObject {
     super(ctx,env)
     this.storage = ctx.storage
     const sql = this.storage.sql
-    sql.exec(schema)
+    sql.exec(schema+einvoiceSchema)
     const query = (statement,...params) => sql.exec(statement,...params.map(value=>
       ArrayBuffer.isView(value) ? value.buffer.slice(value.byteOffset,value.byteOffset+value.byteLength) : value))
-    this.store = createStore({
+    const access = {
       list: statement=>query(statement).toArray(),
       get: (statement,...params)=>query(statement,...params).toArray()[0],
       run: (statement,...params)=>{
         query(statement,...params).toArray()
         return /^INSERT\b/i.test(statement) ? query('SELECT last_insert_rowid() AS lastInsertRowid').one() : {}
       }
-    })
+    }
+    this.store = createStore(access)
+    this.einvoices = createEinvoices({...access,transaction:work=>this.storage.transactionSync(work),
+      token:env.ALMENDRO_TOKEN,environment:env.EINVOICE_ENVIRONMENT})
   }
   async fetch(request) {
     const {pathname,origin} = new URL(request.url)
     try {
-      if (request.method === 'GET' && pathname === '/api') return json(this.store.snapshot())
+      if (request.method === 'GET' && pathname === '/api') return json({...this.store.snapshot(),...this.einvoices.snapshot()})
       if (request.method === 'GET' && /^\/api\/passports\/\d+$/.test(pathname)) {
         const document = this.store.passport(Number(pathname.split('/').at(-1)))
         return document ? new Response(document.content,{headers:{
@@ -41,8 +45,14 @@ export class MoodchiliarStore extends DurableObject {
           'Content-Disposition':'attachment; filename="'+document.filename+'"'
         }}) : json({error:'Documento no encontrado.'},404)
       }
+      const download = request.method === 'GET' && pathname.match(/^\/api\/einvoices\/(\d+)\/(pdf|xml)$/)
+      if (download) {
+        const {content,filename} = await this.einvoices.file(Number(download[1]),download[2])
+        return new Response(content,{headers:{...responseHeaders,'Content-Type':'application/octet-stream',
+          'Content-Disposition':'attachment; filename="'+filename+'"'}})
+      }
       const action = pathname.slice(5)
-      if (request.method !== 'POST' || !actions.has(action)) return json({error:'Página no encontrada.'},404)
+      if (request.method !== 'POST' || !(actions.has(action) || this.einvoices.handles(action))) return json({error:'Página no encontrada.'},404)
       if (request.headers.get('Origin') !== origin || request.headers.get('Content-Type') !== 'application/json') {
         return json({error:'Origen inválido.'},403)
       }
@@ -62,7 +72,8 @@ export class MoodchiliarStore extends DurableObject {
       parts.push(decoder.decode())
       const input = JSON.parse(parts.join(''))
       if (!input || typeof input !== 'object' || Array.isArray(input)) return json({error:'Solicitud inválida.'},400)
-      const result = this.storage.transactionSync(()=>this.store.save(action,input))
+      const result = this.einvoices.handles(action) ? await this.einvoices.handle(action,input) :
+        this.storage.transactionSync(()=>this.store.save(action,input))
       return json({ok:true,...result})
     } catch (error) {
       const invalid = error instanceof RangeError || error instanceof SyntaxError

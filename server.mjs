@@ -2,16 +2,24 @@ import { createServer } from 'node:http'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { schema,createStore } from './store.mjs'
+import { einvoiceSchema,createEinvoices } from './einvoice.mjs'
 
 mkdirSync(new URL('./data/', import.meta.url), { recursive: true })
 const db = new DatabaseSync(process.env.MOOD_DB || new URL('./data/mood.sqlite', import.meta.url))
-db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;" + schema)
-const { save,snapshot,passport } = createStore({
+db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;" + schema + einvoiceSchema)
+const access = {
   list: sql=>db.prepare(sql).all(),
   get: (sql,...params)=>db.prepare(sql).get(...params),
   run: (sql,...params)=>db.prepare(sql).run(...params)
-})
-const publicFiles = new Map([['/', ['index.html','text/html']], ['/app.js',['app.js','text/javascript']], ['/reports.js',['reports.js','text/javascript']], ['/style.css',['style.css','text/css']], ['/coast.jpg',['coast.jpg','image/jpeg']], ['/moodchiliar-logo.jpg',['moodchiliar-logo.jpg','image/jpeg']], ['/moodchiliar-logo-transparente.png',['moodchiliar-logo-transparente.png','image/png']], ['/booking-pdf.js',['booking-pdf.js','text/javascript']], ['/pdf-lib.min.js',['pdf-lib.min.js','text/javascript']], ['/pdf-lib.LICENSE.txt',['pdf-lib.LICENSE.txt','text/plain']]])
+}
+const { save,snapshot,passport } = createStore(access)
+function transaction(work) {
+  db.exec('BEGIN IMMEDIATE')
+  try { const result = work(); db.exec('COMMIT'); return result }
+  catch (error) { db.exec('ROLLBACK'); throw error }
+}
+const einvoices = createEinvoices({...access,transaction,token:process.env.ALMENDRO_TOKEN,environment:process.env.EINVOICE_ENVIRONMENT})
+const publicFiles = new Map([['/', ['index.html','text/html']], ['/app.js',['app.js','text/javascript']], ['/reports.js',['reports.js','text/javascript']], ['/einvoices.js',['einvoices.js','text/javascript']], ['/style.css',['style.css','text/css']], ['/coast.jpg',['coast.jpg','image/jpeg']], ['/moodchiliar-logo.jpg',['moodchiliar-logo.jpg','image/jpeg']], ['/moodchiliar-logo-transparente.png',['moodchiliar-logo-transparente.png','image/png']], ['/booking-pdf.js',['booking-pdf.js','text/javascript']], ['/pdf-lib.min.js',['pdf-lib.min.js','text/javascript']], ['/pdf-lib.LICENSE.txt',['pdf-lib.LICENSE.txt','text/plain']]])
 const port = Number(process.env.PORT || 3000)
 const origin = 'http://127.0.0.1:' + port
 createServer(async (req, res) => {
@@ -29,8 +37,12 @@ createServer(async (req, res) => {
       if (!document) { json(404,{error:'Documento no encontrado.'}); return }
       res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Disposition':'attachment; filename="'+document.filename+'"'})
         .end(document.content)
+    } else if (req.method === 'GET' && /^\/api\/einvoices\/\d+\/(pdf|xml)$/.test(req.url)) {
+      const [id,kind] = req.url.split('/').slice(3)
+      const {content,filename} = await einvoices.file(Number(id),kind)
+      res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Disposition':'attachment; filename="'+filename+'"'}).end(Buffer.from(content))
     } else if (req.method === 'GET' && req.url === '/api') {
-      json(200, snapshot())
+      json(200, {...snapshot(),...einvoices.snapshot()})
     } else if (req.method === 'POST' && req.url.startsWith('/api/')) {
       if (req.headers.origin !== origin || req.headers['content-type'] !== 'application/json') { json(403, {error:'Origen inválido.'}); return }
       let body = ''
@@ -40,10 +52,8 @@ createServer(async (req, res) => {
       }
       const input = JSON.parse(body)
       if (!input || typeof input !== 'object' || Array.isArray(input)) throw new RangeError('Solicitud inválida.')
-      db.exec('BEGIN IMMEDIATE')
-      let result
-      try { result = save(req.url.slice(5), input); db.exec('COMMIT') }
-      catch (error) { db.exec('ROLLBACK'); throw error }
+      const action = req.url.slice(5)
+      const result = einvoices.handles(action) ? await einvoices.handle(action,input) : transaction(()=>save(action,input))
       json(200, {ok:true,...result})
     } else json(404, {error:'Página no encontrada.'})
   } catch (error) {
