@@ -19,25 +19,35 @@ export function clientContracts({list,get,run,today,current,revision}) {
     const row = get('SELECT data FROM client_contract_data WHERE booking=?',id)
     return row && JSON.parse(row.data)
   }
-  const latest = (where,...params) => {
-    const row = get(`SELECT d.data FROM client_contract_data d JOIN bookings b ON b.id=d.booking
-      ${where} ORDER BY d.updated DESC LIMIT 1`,...params)
-    return row ? JSON.parse(row.data) : {}
+  // Primer valor no vacío entre los contratos más recientes que cumplen la condición.
+  const latest = (rows,matches,key,empty = '') =>
+    rows.find(row=>matches(row) && row.data[key]?.length)?.data[key] || empty
+  function sources() {
+    const rows = list(`SELECT d.data,b.client,b.trip FROM client_contract_data d JOIN bookings b ON b.id=d.booking
+      ORDER BY d.updated DESC,d.booking DESC`).map(row=>({...row,data:JSON.parse(row.data)}))
+    const invoices = list('SELECT client,content FROM payment_documents ORDER BY id DESC')
+      .map(row=>({client:row.client,data:JSON.parse(row.content).fields || {}}))
+    return {rows,invoices}
   }
   // Sin datos propios, la reserva toma los del mismo cliente y los servicios de la misma salida.
-  function suggested(b) {
-    const person = latest('WHERE b.client=?',b.client), trip = latest('WHERE b.trip=?',b.trip)
-    const invoices = list('SELECT client,content FROM payment_documents ORDER BY id DESC').filter(row=>row.client===b.client)
-      .map(row=>JSON.parse(row.content).fields || {})
-    const invoice = key => invoices.find(fields=>fields[key])?.[key] || ''
+  function suggested(b,{rows,invoices} = sources()) {
+    const client = row=>row.client===b.client, trip = row=>row.trip===b.trip
+    const person = key => latest(rows,client,key) || latest(invoices,client,key)
     return {
-      identification:person.identification || invoice('identification'),birth:person.birth || '',
-      address:person.address || invoice('address'),
-      type:trip.type || '',airline:trip.airline || '',code:'',
-      included:trip.included || [],includedOther:trip.includedOther || '',
-      excluded:trip.excluded || [],excludedOther:trip.excludedOther || '',
-      perPerson:0,notes:'',reception:latest('').reception || ''
+      identification:person('identification'),birth:latest(rows,client,'birth'),address:person('address'),
+      type:latest(rows,trip,'type'),airline:latest(rows,trip,'airline'),code:'',
+      included:latest(rows,trip,'included',[]),includedOther:latest(rows,trip,'includedOther'),
+      excluded:latest(rows,trip,'excluded',[]),excludedOther:latest(rows,trip,'excludedOther'),
+      perPerson:0,notes:'',reception:latest(rows,()=>true,'reception')
     }
+  }
+  // Lo que muestra el formulario de reserva.
+  function formFields(bookings) {
+    const found = sources()
+    return bookings.map(b=>{
+      const {identification,included,includedOther} = saved(b.id) || suggested(b,found)
+      return {booking:b.id,client:b.client,trip:b.trip,identification,included,includedOther}
+    })
   }
   function booking(value) {
     const b = Number.isSafeInteger(Number(value)) && current(Number(value))
@@ -55,13 +65,8 @@ export function clientContracts({list,get,run,today,current,revision}) {
     }
     const missing = [
       !/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(b.email) && 'correo del cliente',
-      !fields.identification && 'identificación',
-      !fields.type && 'tipo de paquete',
-      !fields.included.length && !fields.includedOther && 'servicios incluidos',
-      !fields.reception && 'nombre de quien firma por recepción',
-      !signed && (get('SELECT id FROM agreements WHERE booking=? AND signed IS NOT NULL',b.id)
-        ? 'nueva firma del acuerdo de servicios, porque la reserva cambió después de firmarse'
-        : 'firma del cliente en el acuerdo de servicios')
+      !fields.identification && 'cédula',
+      !fields.included.length && !fields.includedOther && 'servicios incluidos'
     ].filter(Boolean)
     return {content,missing,stamp:createHash('sha256').update(JSON.stringify(content)).digest('hex')}
   }
@@ -82,16 +87,26 @@ export function clientContracts({list,get,run,today,current,revision}) {
       new Date(birth).toISOString().slice(0,10)===birth && birth<=today()),'Fecha de nacimiento inválida.')
     check(!perPerson || /^\d{1,9}(\.\d{1,2})?$/.test(perPerson),'Ingresa el precio por persona con hasta dos decimales.')
     check(!input.type || packageTypes.includes(input.type),'Selecciona el tipo de paquete.')
-    const data = {
-      identification:clean(input.identification,60),birth,address:clean(input.address,200),
+    store(b.id,{
+      ...(saved(b.id) || suggested(b)),birth,address:clean(input.address,200),
       type:clean(input.type,20),airline:clean(input.airline,100),code:clean(input.code,60),
-      included:included.filter((_,i)=>input['included_'+i]),includedOther:clean(input.includedOther,60),
       excluded:excluded.filter((_,i)=>input['excluded_'+i]),excludedOther:clean(input.excludedOther,60),
       perPerson:Math.round(Number(perPerson)*100),notes:clean(input.notes,400),reception:clean(input.reception,80)
-    }
-    run('DELETE FROM client_contract_data WHERE booking=?',b.id)
-    run('INSERT INTO client_contract_data(booking,data,updated) VALUES(?,?,?)',b.id,JSON.stringify(data),Date.now())
+    })
     return {}
+  }
+  function store(id,data) {
+    run('DELETE FROM client_contract_data WHERE booking=?',id)
+    run('INSERT INTO client_contract_data(booking,data,updated) VALUES(?,?,?)',id,JSON.stringify(data),Date.now())
+  }
+  // La cédula y los servicios incluidos llegan con el formulario de reserva.
+  function saveFromBooking(id,input) {
+    if (!input.contract_fields) return
+    const b = booking(id)
+    store(id,{
+      ...(saved(id) || suggested(b)),identification:clean(input.identification,60),
+      included:included.filter((_,i)=>input['included_'+i]),includedOther:clean(input.includedOther,60)
+    })
   }
   function issue(input) {
     const b = booking(input.id), {content,missing,stamp} = compose(b)
@@ -102,7 +117,7 @@ export function clientContracts({list,get,run,today,current,revision}) {
     return {id:Number(lastInsertRowid),number:contractNumber(lastInsertRowid),email:b.email,content}
   }
   const finish = (id,sent) => run('UPDATE client_contracts SET status=? WHERE id=?',sent ? 'sent' : 'failed',id)
-  return {view,saveData,issue,finish}
+  return {view,saveData,saveFromBooking,formFields,issue,finish}
 }
 
 export function deliverContract({email,number,content},env,attachment) {

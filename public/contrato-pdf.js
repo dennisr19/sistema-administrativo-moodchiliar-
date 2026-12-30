@@ -125,7 +125,7 @@ export async function contractPdf(content,{templateBytes,number}) {
   }
   write(f.reception,392,654,1291,{font:italic,size:15})
   write(f.reception,450,654,1326)
-  write('Recepción',445,654,1354)
+  if (f.reception) write('Recepción',445,654,1354)
   date(issuedOn,[[440,472],[486,518],[533,578]],1381)
 
   function drawInk(strokes,x0,x1,y0,y1) {

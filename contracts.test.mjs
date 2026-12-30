@@ -42,11 +42,11 @@ test('Contrato cliente: datos de la reserva, firma del acuerdo y envío único',
   let view = await post('contractView',{id:1})
   assert.equal(view.content.fields.identification,'1-1111-1111')
   assert.equal(view.content.fields.address,'Quepos, Puntarenas')
-  assert.equal(view.missing.length,4)
+  assert.deepEqual(view.missing,['servicios incluidos'])
   assert.equal((await post('contractSend',{id:1,stamp:view.stamp})).status,400)
 
-  const form = {id:1,identification:'1-1111-1111',birth:'1990-07-04',address:'Quepos, Puntarenas',type:'Grupal',airline:'Avianca',code:'XK92LM',
-    included_0:'on',included_3:'on',included_9:'on',includedOther:'Fotografías',excluded_1:'on',excluded_4:'on',notes:'Habitación triple con vista al mar.',
+  const form = {id:1,birth:'1990-07-04',address:'Quepos, Puntarenas',type:'Grupal',airline:'Avianca',code:'XK92LM',
+    excluded_1:'on',excluded_4:'on',notes:'Habitación triple con vista al mar.',
     reception:'Laura Gómez'}
   assert.equal((await post('contractData',{...form,birth:'2020-02-31'})).status,400)
   assert.equal((await post('contractData',form)).status,200)
@@ -57,6 +57,13 @@ test('Contrato cliente: datos de la reserva, firma del acuerdo y envío único',
     const token = JSON.parse(mail.mock.calls.at(-1).arguments[1].body).text.split('#').at(-1)
     assert.equal((await post('sign',{token,signer:base.new_client_name,accept:true,ink})).status,200)
   }
+  view = await post('contractView',{id:1})
+  assert.deepEqual(view.missing,['servicios incluidos'])
+  const edit = {id:1,client:1,trip:1,pax:3,due:'2030-02-15',currency:'USD',amount:2550,notes:'Nota interna',contract_fields:'1',
+    identification:'1-1111-1111',included_0:'on',included_3:'on',included_9:'on',includedOther:'Fotografías'}
+  assert.equal((await post('booking',edit)).status,200)
+  view = await post('contractView',{id:1})
+  assert.deepEqual([view.missing,view.content.signature,view.content.fields.type,view.content.fields.reception],[[],null,'Grupal','Laura Gómez'])
   await agree()
   view = await post('contractView',{id:1})
   assert.deepEqual(view.missing,[])
@@ -89,13 +96,22 @@ test('Contrato cliente: datos de la reserva, firma del acuerdo y envío único',
   const {fields} = (await post('contractView',{id:2})).content
   assert.deepEqual([fields.included.length,fields.type,fields.reception,fields.identification,fields.birth,fields.notes],[3,'Grupal','Laura Gómez','','',''])
 
-  // Cambiar la reserva invalida la firma anterior.
+  // Una reserva nueva se envía con solo la cédula y los servicios, sin firma ni los demás datos.
+  await post('booking',{...base,new_client_name:'Mínimo',new_client_email:'min@example.com',initial_amount:'',
+    contract_fields:'1',identification:'2-2222-2222',included_1:'on'})
+  view = await post('contractView',{id:3})
+  assert.deepEqual([view.missing,view.content.fields.type,view.content.signature],[[],'',null])
+  assert.equal((await post('contractSend',{id:3,stamp:view.stamp})).status,200)
+  if (process.env.CONTRACT_PDF) await writeFile(process.env.CONTRACT_PDF+'.min.pdf',
+    Buffer.from(JSON.parse(mail.mock.calls.at(-1).arguments[1].body).attachments[0].content,'base64'))
+
+  // Cambiar la reserva quita la firma anterior sin bloquear el envío.
   await post('booking',{id:1,client:1,trip:1,pax:2,due:'2030-02-15',currency:'USD',amount:1700,notes:''})
   view = await post('contractView',{id:1})
   assert.equal(view.content.signature,null)
-  assert.match(view.missing[0],/nueva firma/)
+  assert.deepEqual(view.missing,[])
 
   assert.equal((await post('delete',{id:1,client:1,paid:85000})).status,400)
   assert.equal((await post('delete',{id:1,client:1,paid:85000,confirm:'1'})).status,200)
-  assert.equal(db.prepare('SELECT (SELECT count(*) FROM client_contracts)+(SELECT count(*) FROM client_contract_data) n').get().n,0)
+  assert.equal(db.prepare('SELECT (SELECT count(*) FROM client_contracts WHERE booking=1)+(SELECT count(*) FROM client_contract_data WHERE booking=1) n').get().n,0)
 })

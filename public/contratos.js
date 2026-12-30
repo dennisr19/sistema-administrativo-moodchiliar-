@@ -20,46 +20,66 @@ export function createContracts({el,esc,money,action,field,select,openDialog,get
       const box = panel(id)
       if (!box) return
       shown = {id,...result}
-      const {content:{booking:b,fields:f},missing,contracts} = result
+      const {content:{booking:b,fields:f,signature},missing,contracts} = result
       const automatic = getState().automatic
       const services = [...f.included,f.includedOther].filter(Boolean)
       box.innerHTML = `<p>Para <strong>${esc(b.email || 'Sin correo')}</strong> · ${money(b.amount,b.currency)}${f.type ? ' · '+esc(f.type) : ''}<br>
-        ${services.length ? 'Incluye: '+esc(services.join(', ')) : 'Sin servicios marcados'}</p>
-        ${missing.length ? `<p class="empty">Falta para enviarlo:</p><ul>${missing.map(text=>`<li>${esc(text)}</li>`).join('')}</ul>` : ''}
+        ${services.length ? 'Incluye: '+esc(services.join(', ')) : 'Sin servicios marcados'}<br>
+        ${signature ? 'Con la firma del cliente del acuerdo #'+signature.agreement : 'Sale sin firma del cliente mientras no firme el acuerdo de servicios de esta reserva'}</p>
+        ${missing.length ? `<p class="empty">Falta para enviarlo: ${esc(missing.join(', '))}.</p>` : ''}
         ${automatic ? '' : '<p class="empty">El envío por correo solo funciona en el sistema en línea.</p>'}
         <div class="row-actions">${action('Enviar contrato al cliente','contractSend',id,true)}
-          ${action(missing.length ? 'Completar datos' : 'Editar datos','contractData',id)}${action('Ver PDF','contractPreview',id)}</div>
+          ${missing.length ? action('Completar en la reserva','booking',id) : ''}${action('Ver PDF','contractPreview',id)}${action('Más datos (opcional)','contractData',id)}</div>
         <p id="contract-status" role="status">${esc(message)}</p>
         ${contracts.length ? `<ul class="receipt-list">${contracts.map(row=>`<li><span>${contractNumber(row.id)} · ${labels[row.status]}
           · ${esc(row.email)} · ${when(row.created)}</span>${action('Descargar PDF','contractDownload',row.id)}</li>`).join('')}</ul>` : ''}`
       box.querySelector('[data-action=contractSend]').disabled = Boolean(missing.length || !automatic)
     } catch (error) { const box = panel(id); if (box) box.textContent = error.message }
   }
+  const checks = (names,prefix,chosen) => `<div class="check-list">${names.map((name,i)=>
+    `<label><input type="checkbox" name="${prefix}_${i}" ${chosen.includes(name) ? 'checked' : ''}>${esc(name)}</label>`).join('')}</div>`
+  const blank = {identification:'',included:[],includedOther:''}
+  // Una reserva nueva propone la cédula del mismo cliente y los servicios de la misma salida.
+  function known(client,trip) {
+    const rows = [...(getState().contractFields || [])].sort((a,b)=>b.booking-a.booking)
+    const services = rows.find(row=>row.trip===trip && (row.included.length || row.includedOther)) || blank
+    return {identification:rows.find(row=>row.client===client && row.identification)?.identification || '',
+      included:services.included,includedOther:services.includedOther}
+  }
+  function bookingFields(id,client,trip) {
+    const f = id ? (getState().contractFields || []).find(row=>row.booking===id) || blank : known(client,trip)
+    return `<fieldset><legend>Contrato cliente</legend><input type="hidden" name="contract_fields" value="1">
+      ${field('Cédula del titular','identification','text',f.identification,'maxlength="60" autocomplete="off"')}
+      <p class="check-title">Servicios incluidos</p>${checks(included,'included',f.included)}
+      ${field('Otros servicios incluidos','includedOther','text',f.includedOther,'maxlength="60"')}</fieldset>`
+  }
+  function prefill(target,form) {
+    if (form.dataset.type!=='booking' || form.dataset.id || !['client','trip'].includes(target.name)) return
+    const input = name=>form.elements.namedItem(name)
+    const f = known(Number(input('client').value),Number(input('trip').value))
+    if (target.name==='client') input('identification').value = f.identification
+    else {
+      included.forEach((name,i)=>{ input('included_'+i).checked = f.included.includes(name) })
+      input('includedOther').value = f.includedOther
+    }
+  }
   function form(id) {
     if (shown?.id!==id) return
     const {booking:b,fields:f} = shown.content
-    const checks = (names,prefix,chosen) => `<div class="check-list">${names.map((name,i)=>
-      `<label><input type="checkbox" name="${prefix}_${i}" ${chosen.includes(name) ? 'checked' : ''}>${esc(name)}</label>`).join('')}</div>`
-    openDialog('Contrato cliente · Reserva #'+id,'contractData',`<p>${esc(b.name)} · ${esc(b.destination)}. El nombre, el contacto,
-      las fechas, los pasajeros, el total y los abonos se toman de la reserva.</p>
-      <fieldset><legend>Datos del cliente</legend><div class="form-grid">
-      ${field('Número de identificación','identification','text',f.identification,'required maxlength="60"')}
-      ${field('Fecha de nacimiento','birth','date',f.birth,`max="${getState().today}"`)}</div>
-      ${field('Dirección','address','text',f.address,'maxlength="200"')}</fieldset>
-      <fieldset><legend>Viaje y valor</legend><div class="form-grid">
-      ${select('Tipo de paquete','type',[['','Selecciona'],...packageTypes.map(name=>[name,name])],f.type)}
+    openDialog('Más datos del contrato · Reserva #'+id,'contractData',`<p>Todo es opcional. Lo que dejes vacío sale en blanco en el contrato.
+      La cédula y los servicios incluidos se cambian en Editar reserva.</p>
+      <fieldset><legend>Cliente y viaje</legend><div class="form-grid">
+      ${field('Fecha de nacimiento','birth','date',f.birth,`max="${getState().today}"`)}
+      ${select('Tipo de paquete','type',[['','Sin indicar'],...packageTypes.map(name=>[name,name])],f.type).replace(' required>','>')}
+      ${field('Aerolínea','airline','text',f.airline,'maxlength="100"')}
+      ${field('Código de reserva','code','text',f.code,'maxlength="60"')}
       ${field('Precio por persona ('+b.currency+')','perPerson','number',f.perPerson ? f.perPerson/100 : '',
         `min="0" step="0.01" placeholder="${(b.amount/b.pax/100).toFixed(2)}"`)}
-      ${field('Aerolínea','airline','text',f.airline,'maxlength="100"')}
-      ${field('Código de reserva','code','text',f.code,'maxlength="60"')}</div>
-      <small>Si dejas vacío el precio por persona, se divide el total entre los pasajeros.</small></fieldset>
-      <fieldset><legend>Servicios incluidos</legend>${checks(included,'included',f.included)}
-      ${field('Otros incluidos','includedOther','text',f.includedOther,'maxlength="60"')}</fieldset>
+      ${field('Firma por recepción (nombre)','reception','text',f.reception,'maxlength="80"')}</div>
+      ${field('Dirección','address','text',f.address,'maxlength="200"')}
+      <label>Observaciones<textarea name="notes" maxlength="400">${esc(f.notes)}</textarea></label></fieldset>
       <fieldset><legend>Servicios no incluidos</legend>${checks(excluded,'excluded',f.excluded)}
-      ${field('Otros no incluidos','excludedOther','text',f.excludedOther,'maxlength="60"')}</fieldset>
-      <fieldset><legend>Cierre</legend>
-      <label>Observaciones<textarea name="notes" maxlength="400">${esc(f.notes)}</textarea></label>
-      ${field('Firma por recepción (nombre completo)','reception','text',f.reception,'required maxlength="80"')}</fieldset>`,id)
+      ${field('Otros no incluidos','excludedOther','text',f.excludedOther,'maxlength="60"')}</fieldset>`,id)
   }
   async function download(content,number,filename) {
     const [{contractPdf},response] = await Promise.all([import('./contrato-pdf.js'),fetch('/'+template)])
@@ -92,5 +112,5 @@ export function createContracts({el,esc,money,action,field,select,openDialog,get
       button.disabled = false
     }
   }
-  return {placeholder,load,run}
+  return {placeholder,load,run,bookingFields,prefill}
 }

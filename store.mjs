@@ -202,6 +202,7 @@ export function createStore({list,get,run}) {
         addPayment(bookingId,cents(data.initial_amount),amount,date(data.initial_date),data.initial_method,data.initial_reference)
       }
       addPassport(bookingId,data.passport)
+      travel.saveFromBooking(bookingId,data)
       return {bookingId, reportMonth:departure.departure.slice(0,7)}
     } else if (action === 'payment') {
       const booking = bookings().find(b => b.id === recordId(data.booking))
@@ -216,6 +217,7 @@ export function createStore({list,get,run}) {
   }
   function snapshot() {
     return {
+      contractFields:travel.formFields(bookings()),
       today:today(),
       clients:list('SELECT * FROM clients ORDER BY name'),
       trips:list('SELECT * FROM trips ORDER BY departure'),

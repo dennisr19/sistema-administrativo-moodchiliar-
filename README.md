@@ -26,12 +26,13 @@ aceptación electrónica simple y no verifica la identidad con un certificado.
 En **Reservas → Detalle → Contrato cliente**, **Enviar contrato al cliente** rellena la plantilla
 `public/contrato-viaje-v1.jpg` y la manda en PDF al correo del titular por Resend. Toma de la reserva el nombre,
 el contacto, el destino, las fechas, los pasajeros, el total, los abonos y el saldo. La fecha de emisión es la del envío.
-**Completar datos** guarda lo que la reserva no tiene: identificación, dirección, tipo de paquete, servicios
-y quién firma por recepción. Una reserva nueva reutiliza los servicios de la misma salida, los datos personales
+Para enviarlo solo hacen falta el correo, la cédula y los servicios incluidos. La cédula y los servicios se llenan
+en el formulario de reserva. **Más datos (opcional)** guarda lo demás: dirección, tipo de paquete, servicios
+no incluidos y quién firma por recepción. Lo vacío sale en blanco. Una reserva nueva reutiliza los servicios de la misma salida, los datos personales
 del mismo cliente y el último nombre de recepción.
 
-El contrato lleva la firma que el cliente dibujó en el acuerdo de servicios e indica el número de ese acuerdo.
-Si la reserva cambia después de firmarse, hay que pedir una firma nueva. Cada envío queda guardado con su número
+Si el cliente ya firmó el acuerdo de servicios, el contrato lleva esa firma e indica el número del acuerdo.
+Si no ha firmado, o la reserva cambió después de la firma, el contrato se puede enviar y sale sin firma del cliente. Cada envío queda guardado con su número
 `CV-` y se puede descargar. La copia local genera el PDF, pero no envía correos.
 Si cambias la plantilla, guarda el archivo nuevo con otro nombre y ajusta las coordenadas en `public/contrato-pdf.js`.
 
