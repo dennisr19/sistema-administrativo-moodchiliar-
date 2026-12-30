@@ -139,6 +139,17 @@ Antes de desplegar este código en producción, configura ese secreto con
 `npx wrangler secret put ACCESS_EMAILS --config wrangler.production.jsonc`.
 Nunca incluyas la lista privada ni las bases de datos en Git.
 
+## Entorno de prueba
+
+`wrangler.pruebas.jsonc` publica el Worker `moodchiliar-pruebas`, con `pruebas-worker.mjs` como entrada.
+Tiene su propia base, con reservas ficticias, y nunca usa la de producción. No envía correos: los guarda
+en la página `/correos`, donde se abren con sus adjuntos y enlaces de firma. Esa página también
+restablece los datos ficticios. El panel pide el usuario `moodchiliar` y la clave del secreto
+`PANEL_PASSWORD`. No configures ahí `RESEND_API_KEY` ni cargues datos de clientes reales.
+
+    npx wrangler deploy --config wrangler.pruebas.jsonc
+    npx wrangler secret put PANEL_PASSWORD --config wrangler.pruebas.jsonc
+
 ### Diseño de la pantalla de acceso
 
 La plantilla `cloudflare/access/login.html` reproduce la estructura centrada del inicio de Epic

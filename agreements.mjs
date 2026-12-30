@@ -84,15 +84,15 @@ export function agreements({get,run}) {
 }
 
 export const signingHost = 'firma.sistemamoodchiliar.com'
-export function invitationMessage({email,token}) {
-  const link = 'https://'+signingHost+'/firma.html#'+token
+export function invitationMessage({email,token},host=signingHost) {
+  const link = 'https://'+host+'/firma.html#'+token
   const text = 'Moodchiliar Travels te invita a revisar y firmar el acuerdo de servicios. El enlace es personal y vence en 7 días. No lo compartas.\n\n'+link
   return {to:[email],subject:'Moodchiliar Travels · Acuerdo de servicios',text}
 }
 export async function deliver(invitation,env,attachment) {
   try {
     if (invitation.template && !attachment) return false
-    const message=invitationMessage(invitation)
+    const message=invitationMessage(invitation,env.SIGNING_HOST)
     if (attachment) {
       message.attachments=[{filename:'Acuerdo-Moodchiliar.pdf',content:attachment}]
       message.text='Adjuntamos los términos y condiciones de tu reserva. Para firmar con el dedo, abre el enlace y ve al final de las tres páginas.\n\n'+message.text
@@ -102,6 +102,8 @@ export async function deliver(invitation,env,attachment) {
 }
 export async function sendMail(env,message) {
   try {
+    // Solo el entorno de prueba define simulateMail: guarda el correo en vez de enviarlo.
+    if (env.simulateMail) return env.simulateMail(message)
     const response = await fetch('https://api.resend.com/emails',{
       method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json'},
       body:JSON.stringify({from:'Moodchiliar Travels <'+env.AGREEMENT_FROM+'>',...message})

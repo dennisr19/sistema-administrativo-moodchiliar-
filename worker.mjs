@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers'
 import { createHash,timingSafeEqual } from 'node:crypto'
 import { schema,createStore } from './store.mjs'
-import { deliver,signingHost,invitationMessage,termsId,termsHash } from './agreements.mjs'
+import { deliver,invitationMessage,termsId,termsHash } from './agreements.mjs'
 import { deliverContract } from './contracts.mjs'
 import { contractPdf } from './public/contrato-pdf.js'
 import { template } from './public/contrato-campos.js'
@@ -54,7 +54,7 @@ export class MoodchiliarStore extends DurableObject {
       if (request.headers.get('Origin') !== origin || request.headers.get('Content-Type') !== 'application/json') {
         return json({error:'Origen inválido.'},403)
       }
-      if (action==='agreement' && this.mail.SIGNING_HOST!==signingHost)
+      if (action==='agreement' && !this.mail.SIGNING_HOST)
         return json({error:'Falta configurar el dominio de firma.'},503)
       const limit = action === 'booking' ? maxBookingBytes : ['agreement','sign'].includes(action) ? 80000 : 16384
       const parts = []
@@ -96,7 +96,7 @@ export class MoodchiliarStore extends DurableObject {
       const record=action==='review'?result:action==='archive'?result.agreement:null
       if (record?.template===termsId) record.pages=await (await asset('json')).json()
       if (action==='agreement') {
-        if (!automatic) return json({ok:true,draft:invitationMessage(result)})
+        if (!automatic) return json({ok:true,draft:invitationMessage(result,this.mail.SIGNING_HOST)})
         if (!await deliver(result,this.mail,attachment)) {
           this.store.revokeToken(result.token)
           return json({error:'No se confirmó el envío. El enlace se anuló. Actualiza la página y vuelve a intentarlo.'},502)
