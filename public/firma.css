@@ -1,0 +1,22 @@
+* { box-sizing:border-box }
+body { margin:0; background:#edf5f3; color:#153c40; font:16px/1.55 system-ui,sans-serif }
+main { max-width:720px; margin:5vh auto; background:white; padding:clamp(20px,5vw,48px); border-radius:20px; border-top:6px solid #067669 }
+header { color:#067669; font-weight:750; letter-spacing:.04em }
+h1 { font-size:clamp(24px,5vw,34px); line-height:1.15 }
+article,p { overflow-wrap:anywhere; white-space:pre-wrap }
+article { border-block:1px solid #cee2df; padding:20px 0 }
+label { display:block; margin:18px 0 }
+input[type=text],button { font:inherit; padding:12px; width:100%; border:1px solid #779f99; border-radius:10px }
+input[type=text] { margin-top:6px }
+input[type=checkbox] { accent-color:#067669; width:18px; height:18px; vertical-align:middle }
+button { color:white; background:#07695f; font-weight:bold; cursor:pointer }
+button:disabled { opacity:.6 }
+.pad { margin:8px 0; border:1px dashed #548982; border-radius:12px; background:linear-gradient(#d9e7e6,#d9e7e6) center 78% / 88% 1px no-repeat }
+#ink { display:block; width:100%; touch-action:none; user-select:none; -webkit-user-select:none; cursor:crosshair }
+.tools { display:flex; gap:10px }
+.tools button { background:white; color:#07695f; padding:9px 3px; font-size:15px }
+[role=alert] { color:#a13020; margin-top:8px }
+#receipt { max-width:440px; break-inside:avoid }
+#pages img { display:block; margin:14px auto; border:1px solid #dbe8e6 }
+@media print { #pages img { break-inside:avoid; max-height:90vh; object-fit:contain } }
+@media print { button,form { display:none } main { margin:0; padding:0; border:none } }
