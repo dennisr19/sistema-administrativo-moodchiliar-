@@ -112,18 +112,18 @@ export async function contractPdf(content,{templateBytes,number}) {
   // La plantilla deja poco espacio sobre la línea de firma: se redibuja más abajo.
   for (const [x0,x1,label] of [[64,336,'Firma del cliente'],[392,654,'Por Moodchiliar Travels']]) {
     page.drawRectangle({x:X(x0-3),y:Y(1303),width:(x1-x0+6)*scale,height:45*scale,color:white})
-    page.drawLine({start:{x:X(x0),y:Y(1293)},end:{x:X(x1),y:Y(1293)},thickness:.8,color:ink})
-    page.drawText(label,{x:X(x0),y:Y(1308),size:7,font:bold,color:ink})
+    page.drawLine({start:{x:X(x0),y:Y(1288)},end:{x:X(x1),y:Y(1288)},thickness:.8,color:ink})
+    page.drawText(label,{x:X(x0),y:Y(1302),size:7,font:bold,color:ink})
   }
   const clientDates = [[112,143],[157,188],[202,248]]
   write(b.name,122,336,1326)
   write(f.identification,152,336,1354)
   if (signature) {
-    drawInk(signature.ink,64,336,1250,1291)
+    drawInk(signature.ink,64,336,1249,1287)
     date(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Costa_Rica',dateStyle:'short'}).format(signature.signed),clientDates,1381)
-    write('Firmado en el acuerdo de servicios #'+signature.agreement,180,336,1307,{size:5})
+    write('Firmado en el acuerdo de servicios #'+signature.agreement,180,336,1301,{size:5})
   }
-  write(f.reception,392,654,1291,{font:italic,size:15})
+  write(f.reception,392,654,1286,{font:italic,size:15})
   write(f.reception,450,654,1326)
   if (f.reception) write('Recepción',445,654,1354)
   date(issuedOn,[[440,472],[486,518],[533,578]],1381)
