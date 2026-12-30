@@ -57,15 +57,16 @@ export class MoodchiliarTestStore extends MoodchiliarStore {
     const trip = {trip:'',new_destination:'San Andrés, Colombia',new_departure:day(90),new_return:day(95),new_capacity:20}
     save('booking',{...trip,new_client_name:'Ana Prueba Firmada',new_client_phone:'00000001',new_client_email:'ana@example.com',
       pax:2,due:day(60),currency:'USD',amount:1700,notes:'Reserva ficticia con el acuerdo firmado',
-      initial_amount:500,initial_method:'SINPE Móvil',initial_date:day(-3),initial_reference:'PRUEBA-1'})
+      initial_amount:500,initial_method:'SINPE Móvil',initial_date:day(-3),initial_reference:'PRUEBA-1',
+      contract_fields:'1',identification:'0-0000-0001',included_0:'on',included_2:'on',included_3:'on'})
     save('booking',{trip:1,new_client_name:'Luis Prueba Pendiente',new_client_phone:'00000002',new_client_email:'luis@example.com',
       pax:3,due:day(60),currency:'USD',amount:2550,notes:'Reserva ficticia sin acuerdo firmado',
       initial_amount:300,initial_method:'Efectivo',initial_date:day(-1)})
     save('booking',{trip:'',new_destination:'Bocas del Toro, Panamá',new_departure:day(45),new_return:day(48),new_capacity:15,
       new_client_name:'Eva Prueba Eliminar',new_client_phone:'00000003',new_client_email:'eva@example.com',
       pax:1,due:day(30),currency:'CRC',amount:185000,notes:'Reserva ficticia sin abonos, para probar eliminar'})
-    save('contractData',{id:1,identification:'0-0000-0001',birth:'1990-07-04',address:'Dirección ficticia, Puntarenas',type:'Grupal',
-      airline:'Aerolínea de prueba',code:'PRUEBA',included_0:'on',included_2:'on',included_3:'on',excluded_1:'on',excluded_2:'on',
+    save('contractData',{id:1,birth:'1990-07-04',address:'Dirección ficticia, Puntarenas',type:'Grupal',
+      airline:'Aerolínea de prueba',code:'PRUEBA',excluded_1:'on',excluded_2:'on',
       notes:'Contrato de prueba.',reception:'Recepción de prueba'})
     const {revision} = this.store.snapshot().bookings.find(b=>b.id===1)
     const {token} = save('agreement',{id:1,email:'ana@example.com',revision,template:termsId})
