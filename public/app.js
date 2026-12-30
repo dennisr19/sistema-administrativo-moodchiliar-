@@ -1,5 +1,6 @@
 import { createReports } from './reports.js'
 import { inkSvg,agreementPages } from './trazo.js'
+import { createContracts } from './contratos.js'
 
 const el = selector => document.querySelector(selector)
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]))
@@ -218,6 +219,7 @@ function showClientDocuments(client) {
       <div id="client-document-history" data-client="${client.id}">${issuedDocuments(client.id)}</div>
     </div>`)
 }
+const contracts = createContracts({el,esc,money,action,field,select,openDialog,getState:()=>state})
 const localPreview = location.hostname==='127.0.0.1'
 const agreementDate = ms => new Date(ms).toLocaleString('es-CR',{timeZone:'America/Costa_Rica'})
 function agreementHistory(b) {
@@ -351,8 +353,9 @@ function edit(type,id,clientId) {
     openDialog('Reserva #'+id,'',`<p><strong>${esc(b.name)}</strong> · ${esc(b.destination)}<br>${dateText(b.departure)} · ${b.pax} viajeros</p>
       <p>${status(b)} · Total ${money(b.amount,b.currency)} · Abonado ${money(b.paid,b.currency)}<br>Fecha límite ${dateText(b.due)}</p><p class="booking-notes">${esc(b.notes)}</p>
       <div class="row-actions">${b.cancelled ? '' : action('Editar','booking',id) + (balance(b) ? action('Abonar','payment',id) + action('WhatsApp','whatsapp',id) : '') + (!b.paid ? action('Cancelar reserva','cancel',id) : '')}${action('Eliminar reserva','delete',id)}</div>
-      ${agreementHistory(b)}
+      ${agreementHistory(b)}${contracts.placeholder(b)}
       <h3>Pasaportes adjuntos</h3>${passportList(id)}<h3>Historial de abonos</h3>${paymentRows(state.payments.filter(p=>p.booking===id))}`)
+    void contracts.load(id)
   }
   if (type === 'receiptList' && b) {
     const payments = state.payments.filter(payment=>payment.booking===id).sort(byDate('date'))
@@ -366,17 +369,19 @@ function edit(type,id,clientId) {
     const own = items => (items || []).filter(item=>item.booking===id)
     const documents = own(state.documents).length
     const signed = own(state.agreements).filter(item=>item.signed).length
+    const sent = own(state.contracts).length
     const lost = [
       ...count(own(state.payments).length,'abono','abonos').map(text=>`${text} por ${money(b.paid,b.currency)}`),
       ...count(documents,'factura emitida','facturas emitidas'),
       ...count(own(state.passports).length,'pasaporte adjunto','pasaportes adjuntos'),
-      ...count(signed,'acuerdo firmado','acuerdos firmados')
+      ...count(signed,'acuerdo firmado','acuerdos firmados'),
+      ...count(sent,'contrato cliente','contratos cliente')
     ]
     openDialog('Eliminar reserva #'+id,type,`<p><strong>${esc(b.name)}</strong> · ${esc(b.destination)}<br>${dateText(b.departure)} · ${b.pax} viajeros · Total ${money(b.amount,b.currency)}</p>
       ${lost.length ? `<p>También se eliminará lo siguiente:</p><ul>${lost.map(text=>`<li>${text}</li>`).join('')}</ul>` : ''}
       <p>${b.cancelled ? '' : 'Se liberarán los cupos. '}La reserva dejará de aparecer en los reportes. El cliente y la salida se conservan. <strong>Esta acción no se puede deshacer.</strong></p>
       <input type="hidden" name="client" value="${b.client}"><input type="hidden" name="paid" value="${b.paid}">
-      ${b.paid || documents || signed ? field(`Escribe ${id} para confirmar`,'confirm','text','',`required inputmode="numeric" autocomplete="off" pattern="\\s*${id}\\s*" title="Escribe ${id}"`) : ''}`,id)
+      ${b.paid || documents || signed || sent ? field(`Escribe ${id} para confirmar`,'confirm','text','',`required inputmode="numeric" autocomplete="off" pattern="\\s*${id}\\s*" title="Escribe ${id}"`) : ''}`,id)
     form.querySelector('[type=submit]').textContent = 'Eliminar definitivamente'
   }
   if (type === 'whatsapp' && b && !b.cancelled && balance(b) > 0) {
@@ -570,6 +575,7 @@ document.addEventListener('click', event => {
   const button = event.target.closest('[data-action]')
   if (!button) return
   const {action:type,id} = button.dataset
+  if (type.startsWith('contract')) { void contracts.run(type,Number(id),button); return }
   if (type==='sendAgreement') {
     button.disabled=true
     edit('agreement',Number(id))
@@ -672,7 +678,10 @@ form.addEventListener('submit',async event => {
       el('#notice').innerHTML = 'Reserva guardada e incluida en el reporte por fecha de salida. ' +
         action('Ver reporte del mes','bookingReport',esc(result.reportMonth))
     }
-    try { await refresh(); render() }
+    try {
+      await refresh(); render()
+      if (type==='contractData') edit('detail',Number(id))
+    }
     catch { el('#notice').textContent = 'Cambios guardados. Recarga la página para actualizar la vista.' }
   } catch (error) { el('#error').textContent = error.message }
   finally { submit.disabled = false }

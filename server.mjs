@@ -17,6 +17,9 @@ publicFiles.set('/terminos-ce246b20.pdf',['terminos-ce246b20.pdf','application/p
 publicFiles.set('/trazo.js',['trazo.js','text/javascript'])
 for (const [ext,type] of [['html','text/html'],['js','text/javascript'],['css','text/css']])
   publicFiles.set('/firma.'+ext,['firma.'+ext,type])
+for (const name of ['contratos.js','contrato-campos.js','contrato-pdf.js','entorno-pdf.js'])
+  publicFiles.set('/'+name,[name,'text/javascript'])
+publicFiles.set('/contrato-viaje-v1.jpg',['contrato-viaje-v1.jpg','image/jpeg'])
 const origin = 'http://127.0.0.1:' + port
 createServer(async (req, res) => {
   if (req.headers.host !== '127.0.0.1:' + port) { res.writeHead(403).end(); return }
@@ -45,6 +48,7 @@ createServer(async (req, res) => {
       }
       const input = JSON.parse(body)
       if (!input || typeof input !== 'object' || Array.isArray(input)) throw new RangeError('Solicitud inválida.')
+      if (req.url==='/api/contractSend') throw new RangeError('La copia local no envía correos.')
       db.exec('BEGIN IMMEDIATE')
       let result
       try { result = save(req.url.slice(5), input); db.exec('COMMIT') }

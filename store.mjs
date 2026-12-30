@@ -1,8 +1,10 @@
 import { Buffer } from 'node:buffer'
 import { agreements,agreementSchema } from './agreements.mjs'
+import { clientContracts,contractSchema } from './contracts.mjs'
 
 export const schema = `
   ${agreementSchema}
+  ${contractSchema}
   CREATE TABLE IF NOT EXISTS clients (id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL, email TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS trips (id INTEGER PRIMARY KEY, destination TEXT NOT NULL, departure TEXT NOT NULL, return_date TEXT NOT NULL, capacity INTEGER NOT NULL, notes TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS bookings (id INTEGER PRIMARY KEY, client INTEGER NOT NULL REFERENCES clients(id), trip INTEGER NOT NULL REFERENCES trips(id), pax INTEGER NOT NULL, currency TEXT NOT NULL, amount INTEGER NOT NULL, due TEXT NOT NULL, notes TEXT NOT NULL, cancelled INTEGER NOT NULL DEFAULT 0);
@@ -14,6 +16,7 @@ const today = () => new Intl.DateTimeFormat('en-CA', {timeZone:'America/Costa_Ri
 
 export function createStore({list,get,run}) {
   const contracts = agreements({get,run})
+  const travel = clientContracts({list,get,run,today,current:contracts.current,revision:contracts.revision})
   function check(condition, message) { if (!condition) throw new RangeError(message) }
   const clean = (value, max = 300) => String(value ?? '').trim().slice(0, max)
   function required(value) { const v = clean(value); check(v, 'Completa los campos requeridos.'); return v }
@@ -118,25 +121,27 @@ export function createStore({list,get,run}) {
       key,booking.client,booking.id,data.kind,issuedOn,booking.currency,isReceipt ? payment.amount : booking.amount,JSON.stringify(content))
     return {document:{id:Number(result.lastInsertRowid),...content}}
   }
-  const hasTable = name => Boolean(get("SELECT name FROM sqlite_master WHERE type='table' AND name=?",name))
   function deleteBooking(data) {
     const id = recordId(data.id)
     const booking = bookings().find(b=>b.id===id)
     check(booking, 'La reserva ya no existe. Recarga la página.')
     check(booking.client===Number(data.client) && booking.paid===Number(data.paid), 'La reserva cambió. Recarga la página antes de eliminarla.')
     const hasHistory = booking.paid > 0 || get('SELECT id FROM payment_documents WHERE booking=?',id) ||
-      get('SELECT id FROM agreements WHERE booking=? AND signed IS NOT NULL',id)
+      get('SELECT id FROM agreements WHERE booking=? AND signed IS NOT NULL',id) ||
+      get("SELECT id FROM client_contracts WHERE booking=? AND status<>'failed'",id)
     check(!hasHistory || clean(data.confirm)===String(id), 'Escribe el número de la reserva para confirmar.')
     for (const table of ['agreement_templates','agreement_signatures']) {
       run('DELETE FROM '+table+' WHERE agreement IN (SELECT id FROM agreements WHERE booking=?)',id)
     }
-    if (hasTable('client_contracts')) run('DELETE FROM client_contracts WHERE booking=?',id)
-    for (const table of ['agreements','payment_documents','payments','passports']) run('DELETE FROM '+table+' WHERE booking=?',id)
+    for (const table of ['client_contracts','client_contract_data','agreements','payment_documents','payments','passports']) run('DELETE FROM '+table+' WHERE booking=?',id)
     run('DELETE FROM bookings WHERE id=?',id)
     return {deleted:id}
   }
   function save(action, data) {
     if (action === 'delete') return deleteBooking(data)
+    if (action === 'contractView') return travel.view(data)
+    if (action === 'contractData') return travel.saveData(data)
+    if (action === 'contractSend') return travel.issue(data)
     if (action==='agreement') return contracts.issue(data)
     if (action==='review' || action==='sign') return contracts.access(action,data)
     if (action==='revoke') {
@@ -216,11 +221,12 @@ export function createStore({list,get,run}) {
       trips:list('SELECT * FROM trips ORDER BY departure'),
       bookings:bookings().map(b=>({...b,revision:contracts.revision(b)})),
       agreements:list('SELECT id,booking,created,expires,signer,signed,revision,token_hash IS NOT NULL AS active FROM agreements ORDER BY id DESC'),
+      contracts:list("SELECT id,booking FROM client_contracts WHERE status<>'failed'"),
       passports:list('SELECT id,booking,traveler,filename FROM passports ORDER BY id'),
       payments:list('SELECT * FROM payments ORDER BY date DESC,id DESC'),
       documents:list('SELECT id,client,booking,kind,issued_on,currency,amount,document_key AS source FROM payment_documents ORDER BY id DESC')
     }
   }
   function passport(id) { return get('SELECT filename,content FROM passports WHERE id=?',id) }
-  return {save,snapshot,passport,revokeToken:contracts.revokeToken}
+  return {save,snapshot,passport,revokeToken:contracts.revokeToken,finishContract:travel.finish}
 }

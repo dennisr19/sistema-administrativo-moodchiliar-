@@ -21,6 +21,20 @@ El enlace admite una firma durante siete días. Quien reciba un enlace reenviado
 podría firmar porque el nombre figura en el documento. Este flujo registra
 aceptación electrónica simple y no verifica la identidad con un certificado.
 
+## Contrato cliente
+
+En **Reservas → Detalle → Contrato cliente**, **Enviar contrato al cliente** rellena la plantilla
+`public/contrato-viaje-v1.jpg` y la manda en PDF al correo del titular por Resend. Toma de la reserva el nombre,
+el contacto, el destino, las fechas, los pasajeros, el total, los abonos y el saldo. La fecha de emisión es la del envío.
+**Completar datos** guarda lo que la reserva no tiene: identificación, dirección, tipo de paquete, servicios
+y quién firma por recepción. Una reserva nueva reutiliza los servicios de la misma salida, los datos personales
+del mismo cliente y el último nombre de recepción.
+
+El contrato lleva la firma que el cliente dibujó en el acuerdo de servicios e indica el número de ese acuerdo.
+Si la reserva cambia después de firmarse, hay que pedir una firma nueva. Cada envío queda guardado con su número
+`CV-` y se puede descargar. La copia local genera el PDF, pero no envía correos.
+Si cambias la plantilla, guarda el archivo nuevo con otro nombre y ajusta las coordenadas en `public/contrato-pdf.js`.
+
 ### Pruebas y publicación
 
 Ejecuta `node --test` para probar SQLite y el envío simulado. Con `npm start`,

@@ -24,7 +24,7 @@ function check(ok,message) { if (!ok) throw new RangeError(message) }
 export function agreements({get,run}) {
   function current(id) {
     return get(`SELECT b.id,b.client,b.trip,b.pax,b.amount,b.currency,b.due,
-      c.name,c.email,t.destination,t.departure,t.return_date
+      c.name,c.phone,c.email,t.destination,t.departure,t.return_date
       FROM bookings b JOIN clients c ON c.id=b.client JOIN trips t ON t.id=b.trip
       WHERE b.id=? AND b.cancelled=0`,id)
   }
@@ -80,7 +80,7 @@ export function agreements({get,run}) {
   function revokeToken(token) {
     run('UPDATE agreements SET token_hash=NULL WHERE token_hash=?',digest(token))
   }
-  return {issue,access,revision,revokeToken}
+  return {issue,access,revision,revokeToken,current}
 }
 
 export const signingHost = 'firma.sistemamoodchiliar.com'
@@ -97,6 +97,11 @@ export async function deliver(invitation,env,attachment) {
       message.attachments=[{filename:'Acuerdo-Moodchiliar.pdf',content:attachment}]
       message.text='Adjuntamos los términos y condiciones de tu reserva. Para firmar con el dedo, abre el enlace y ve al final de las tres páginas.\n\n'+message.text
     }
+    return await sendMail(env,message)
+  } catch { return false }
+}
+export async function sendMail(env,message) {
+  try {
     const response = await fetch('https://api.resend.com/emails',{
       method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json'},
       body:JSON.stringify({from:'Moodchiliar Travels <'+env.AGREEMENT_FROM+'>',...message})

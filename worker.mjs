@@ -2,6 +2,9 @@ import { DurableObject } from 'cloudflare:workers'
 import { createHash,timingSafeEqual } from 'node:crypto'
 import { schema,createStore } from './store.mjs'
 import { deliver,signingHost,invitationMessage,termsId,termsHash } from './agreements.mjs'
+import { deliverContract } from './contracts.mjs'
+import { contractPdf } from './public/contrato-pdf.js'
+import { template } from './public/contrato-campos.js'
 import { Buffer } from 'node:buffer'
 
 const responseHeaders = {
@@ -13,7 +16,8 @@ const responseHeaders = {
 const json = (body,status=200) => Response.json(body,{status,headers:responseHeaders})
 const digest = value => createHash('sha256').update(value).digest()
 const maxBookingBytes = 7_020_000
-const actions = new Set(['client','trip','booking','payment','cancel','delete','document','agreement','review','sign','archive','revoke'])
+const actions = new Set(['client','trip','booking','payment','cancel','delete','document','agreement','review','sign','archive','revoke',
+  'contractView','contractData','contractSend'])
 
 export class MoodchiliarStore extends DurableObject {
   constructor(ctx,env) {
@@ -81,6 +85,13 @@ export class MoodchiliarStore extends DurableObject {
         if (digest(pdf).toString('hex')!==termsHash) throw new RangeError('No se pudo verificar el PDF original.')
         if (automatic) attachment=pdf.toString('base64')
       }
+      let templateBytes
+      if (action==='contractSend') {
+        if (!automatic) return json({error:'Falta configurar el envío de correos.'},503)
+        const response=await this.mail.ASSETS.fetch(origin+'/'+template)
+        if (!response.ok) throw new RangeError('No se pudo cargar la plantilla del contrato.')
+        templateBytes=await response.arrayBuffer()
+      }
       const result = this.storage.transactionSync(()=>this.store.save(action,input))
       const record=action==='review'?result:action==='archive'?result.agreement:null
       if (record?.template===termsId) record.pages=await (await asset('json')).json()
@@ -91,6 +102,16 @@ export class MoodchiliarStore extends DurableObject {
           return json({error:'No se confirmó el envío. El enlace se anuló. Actualiza la página y vuelve a intentarlo.'},502)
         }
         return json({ok:true})
+      }
+      if (action==='contractSend') {
+        let sent=false
+        try {
+          const pdf=await contractPdf(result.content,{templateBytes,number:result.number})
+          sent=await deliverContract(result,this.mail,Buffer.from(pdf).toString('base64'))
+        } catch (error) { console.error('Error al generar el contrato',error.name) }
+        this.store.finishContract(result.id,sent)
+        return sent ? json({ok:true,number:result.number,email:result.email}) :
+          json({error:'No se confirmó el envío del contrato. Vuelve a intentarlo.'},502)
       }
       return json({ok:true,...result})
     } catch (error) {
