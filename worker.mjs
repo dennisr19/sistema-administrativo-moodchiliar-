@@ -1,6 +1,11 @@
 import { DurableObject } from 'cloudflare:workers'
 import { createHash,timingSafeEqual } from 'node:crypto'
 import { schema,createStore } from './store.mjs'
+import { deliver,invitationMessage,termsId,termsHash } from './agreements.mjs'
+import { deliverContract } from './contracts.mjs'
+import { contractPdf } from './public/contrato-pdf.js'
+import { contractAssets } from './public/contrato-campos.js'
+import { Buffer } from 'node:buffer'
 
 const responseHeaders = {
   'Cache-Control':'no-store',
@@ -11,11 +16,13 @@ const responseHeaders = {
 const json = (body,status=200) => Response.json(body,{status,headers:responseHeaders})
 const digest = value => createHash('sha256').update(value).digest()
 const maxBookingBytes = 7_020_000
-const actions = new Set(['client','trip','booking','payment','cancel','document'])
+const actions = new Set(['client','trip','booking','payment','cancel','delete','document','agreement','review','sign','archive','revoke',
+  'contractView','contractData','contractSend','contractRevoke','contractReview','contractSign'])
 
 export class MoodchiliarStore extends DurableObject {
   constructor(ctx,env) {
     super(ctx,env)
+    this.mail = env
     this.storage = ctx.storage
     const sql = this.storage.sql
     sql.exec(schema)
@@ -33,7 +40,8 @@ export class MoodchiliarStore extends DurableObject {
   async fetch(request) {
     const {pathname,origin} = new URL(request.url)
     try {
-      if (request.method === 'GET' && pathname === '/api') return json(this.store.snapshot())
+      const automatic = Boolean(this.mail.RESEND_API_KEY && this.mail.AGREEMENT_FROM)
+      if (request.method === 'GET' && pathname === '/api') return json({...this.store.snapshot(),automatic})
       if (request.method === 'GET' && /^\/api\/passports\/\d+$/.test(pathname)) {
         const document = this.store.passport(Number(pathname.split('/').at(-1)))
         return document ? new Response(document.content,{headers:{
@@ -46,7 +54,9 @@ export class MoodchiliarStore extends DurableObject {
       if (request.headers.get('Origin') !== origin || request.headers.get('Content-Type') !== 'application/json') {
         return json({error:'Origen inválido.'},403)
       }
-      const limit = action === 'booking' ? maxBookingBytes : 16384
+      if (['agreement','contractSend'].includes(action) && !this.mail.SIGNING_HOST)
+        return json({error:'Falta configurar el dominio de firma.'},503)
+      const limit = action === 'booking' ? maxBookingBytes : ['agreement','sign','contractSign'].includes(action) ? 80000 : 16384
       const parts = []
       let size = 0
       const reader = request.body?.getReader()
@@ -62,7 +72,46 @@ export class MoodchiliarStore extends DurableObject {
       parts.push(decoder.decode())
       const input = JSON.parse(parts.join(''))
       if (!input || typeof input !== 'object' || Array.isArray(input)) return json({error:'Solicitud inválida.'},400)
+      if (action==='agreement' && input.mode!==(automatic?'automatic':'draft'))
+        return json({error:'Cambió el modo de envío. Recarga la página.'},409)
+      const asset=async ext=>{
+        const response=await this.mail.ASSETS.fetch(origin+'/'+termsId+'.'+ext)
+        if (!response.ok) throw new RangeError('No se pudo cargar el acuerdo de servicios.')
+        return response
+      }
+      let attachment
+      if (action==='agreement' && input.template===termsId) {
+        const pdf=Buffer.from(await (await asset('pdf')).arrayBuffer())
+        if (digest(pdf).toString('hex')!==termsHash) throw new RangeError('No se pudo verificar el PDF original.')
+        if (automatic) attachment=pdf.toString('base64')
+      }
+      let assets
+      if (action==='contractSend') {
+        if (!automatic) return json({error:'Falta configurar el envío de correos.'},503)
+        assets=await contractAssets(path=>this.mail.ASSETS.fetch(origin+path))
+      }
       const result = this.storage.transactionSync(()=>this.store.save(action,input))
+      const record=action==='review'?result:action==='archive'?result.agreement:null
+      if (record?.template===termsId) record.pages=await (await asset('json')).json()
+      if (action==='agreement') {
+        if (!automatic) return json({ok:true,draft:invitationMessage(result,this.mail.SIGNING_HOST)})
+        const problem=await deliver(result,this.mail,attachment)
+        if (problem) {
+          this.store.revokeToken(result.token)
+          return json({error:problem+' El enlace se anuló. Actualiza la página y vuelve a intentarlo.'},502)
+        }
+        return json({ok:true})
+      }
+      if (action==='contractSend') {
+        let problem='No se pudo generar el PDF.'
+        try {
+          const {bytes:pdf}=await contractPdf(result.content,{assets,number:result.number})
+          problem=await deliverContract(result,this.mail,Buffer.from(pdf).toString('base64'))
+        } catch (error) { console.error('Error al generar el contrato',error.name) }
+        this.store.finishContract(result.id,!problem)
+        return problem ? json({error:problem+' El contrato no se envió y su enlace se anuló.'},502) :
+          json({ok:true,number:result.number,email:result.email})
+      }
       return json({ok:true,...result})
     } catch (error) {
       const invalid = error instanceof RangeError || error instanceof SyntaxError

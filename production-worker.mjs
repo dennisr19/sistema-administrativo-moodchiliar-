@@ -1,10 +1,11 @@
 import { MoodchiliarStore } from './worker.mjs'
+import { signingHost,signingRequest,signingAsset } from './agreements.mjs'
 export class MoodchiliarProfessionalStore extends MoodchiliarStore {}
 
 const hostname = 'sistemamoodchiliar.com'
 const headers = {
   'Cache-Control':'no-store',
-  'Content-Security-Policy':"default-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'Content-Security-Policy':"default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'",
   'X-Content-Type-Options':'nosniff',
   'Referrer-Policy':'no-referrer'
 }
@@ -49,6 +50,15 @@ export async function allowed(request,env) {
 export default {
   async fetch(request,env) {
     const url=new URL(request.url)
+    if (url.hostname===signingHost) {
+      const kind=signingRequest(request.method,url.pathname)
+      if (kind==='api') return env.PROFESSIONAL_STORE.getByName('professional').fetch(request)
+      if (!kind) return new Response('No disponible.',{status:404,headers})
+      const asset=await signingAsset(request,env)
+      const result=new Response(asset.body,asset)
+      for (const [key,value] of Object.entries(headers)) result.headers.set(key,value)
+      return result
+    }
     if (url.hostname!==hostname) return new Response('No disponible.',{status:404,headers})
     if (!env.ACCESS_ISSUER || !env.ACCESS_AUD) return new Response('El panel profesional está pendiente de habilitar el acceso por correo.',{status:503,headers})
     if (!await allowed(request,env)) return new Response('Acceso restringido a los correos autorizados.',{status:403,headers})

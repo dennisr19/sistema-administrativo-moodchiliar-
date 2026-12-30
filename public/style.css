@@ -264,3 +264,13 @@ dialog:has(.client-documents){width:min(860px,calc(100vw - 24px))}
 }
 .brand img{display:block;width:100%;height:auto}
 @media(max-width:680px){.brand:has(img){width:155px;margin-bottom:9px}}
+button[data-action="delete"]{color:#a3271b;border-color:#e6b8b2}
+form[data-type="delete"] [type=submit]{background:#a3271b;border-color:#a3271b;box-shadow:none}
+.check-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 12px;margin-bottom:10px}
+.check-list label{display:flex;align-items:center;gap:8px;margin:0;font-weight:500}
+.check-list input{min-height:0;width:18px;height:18px;flex:none}
+@media(max-width:540px){.check-list{grid-template-columns:1fr}}
+dialog:has(#contract-panel),dialog:has(.check-list){width:min(760px,calc(100vw - 24px))}
+#contract-status:empty{display:none}
+.check-title{margin:4px 0 6px;font-weight:600}
+.check-note{margin:6px 0 0;font-size:.875rem;opacity:.8}

@@ -9,6 +9,10 @@
   "preview_urls": false,
   "routes": [
     {
+      "pattern": "firma.sistemamoodchiliar.com",
+      "custom_domain": true
+    },
+    {
       "pattern": "sistemamoodchiliar.com",
       "custom_domain": true
     }
@@ -47,6 +51,7 @@
     }
   ],
   "vars": {
+    "SIGNING_HOST": "firma.sistemamoodchiliar.com",
     "ACCESS_ISSUER": "https://sweet-cell-1a6b.cloudflareaccess.com",
     "ACCESS_AUD": "d593139be25e4d43819b30684781a1251d52e09eefe39e3365c13645f2e48741"
   }

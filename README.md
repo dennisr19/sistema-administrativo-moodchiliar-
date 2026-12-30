@@ -1,5 +1,83 @@
 # Moodchiliar Travels
 
+## Firma de acuerdos desde el correo
+
+En **Reservas → Detalle**, verifica titular, correo, fechas, viajeros y precio.
+Con Resend configurado, **Enviar acuerdo** adjunta el PDF aprobado de tres páginas
+y envía el enlace para firmar. Sin credenciales, **Preparar acuerdo** ofrece un
+borrador manual con el enlace. Las tres páginas se muestran antes de la firma.
+Conserva los archivos de cada versión en el despliegue para consultar el historial.
+Cada solicitud reemplaza el enlace anterior, incluso si el proveedor
+rechaza el nuevo envío. Recarga la reserva para consultar el estado, anular
+el enlace o descargar una copia HTML que incluye el trazo y se puede imprimir.
+Las versiones firmadas se conservan.
+
+El cliente abre el enlace, revisa el texto, escribe el nombre del titular,
+firma con el dedo y confirma su aceptación. Puede deshacer un trazo, borrar
+la firma antes del envío e imprimir o guardar en PDF antes de cerrar.
+La firma se guarda en la tabla `agreement_signatures` junto al identificador
+del acuerdo de la reserva. El historial previo sin trazo sigue disponible.
+El enlace admite una firma durante siete días. Quien reciba un enlace reenviado
+podría firmar porque el nombre figura en el documento. Este flujo registra
+aceptación electrónica simple y no verifica la identidad con un certificado.
+
+## Contrato cliente
+
+En **Reservas → Detalle → Contrato cliente**, **Enviar contrato al cliente** rellena la plantilla
+`public/contrato-viaje-v1.jpg` y la manda en PDF al correo del titular por Resend. Toma de la reserva el nombre,
+el contacto, el destino, las fechas, los pasajeros, el total, los abonos y el saldo. La fecha de emisión es la del envío.
+Para enviarlo hacen falta el correo, la cédula, los servicios incluidos y la forma de pago. Los tres últimos se llenan
+en el formulario de reserva, y los métodos de los abonos registrados se marcan solos. **Más datos (opcional)** guarda
+lo demás: dirección, tipo de paquete, servicios no incluidos y quién firma por recepción. Lo vacío sale en blanco.
+Una reserva nueva reutiliza los servicios de la misma salida, los datos personales del mismo cliente y el último
+nombre de recepción.
+
+El correo lleva el PDF y un enlace personal a `firma-contrato.html` en el dominio de firma. El cliente ve el contrato,
+escribe el nombre del titular, firma con el dedo y descarga su copia firmada. El enlace admite una firma durante siete
+días y deja de servir si se anula, si se envía otro contrato o si cambian la reserva o los datos del contrato. El panel
+muestra si está pendiente o firmado y **Descargar PDF** incluye la firma. Esta firma es independiente de la del acuerdo
+de servicios. Cada envío queda guardado con su número `CV-`. La copia local genera el PDF, pero no envía correos.
+Si Resend rechaza un correo, el panel muestra el motivo y el enlace nuevo se anula.
+
+El PDF usa Barlow Semi Condensed y Allura (licencias en `public/contrato-letras.LICENSE.txt`), incrustadas con
+`@pdf-lib/fontkit` (MIT).
+Si cambias la plantilla, guarda el archivo nuevo con otro nombre y ajusta las coordenadas en `public/contrato-pdf.js`.
+
+### Pruebas y publicación
+
+Ejecuta `node --test` para probar SQLite y el envío simulado. Con `npm start`,
+la acción genera una vista previa local. Usa datos ficticios. La aplicación
+local guarda los acuerdos en la base que se esté usando.
+
+Para incluir la prueba de integración con Cloudflare, ejecuta `node --test`
+con `MOOD_RUNTIME_TEST=1` y con `miniflare` y `esbuild` disponibles en
+`node_modules` o en `NODE_PATH`. La prueba usa una carpeta temporal,
+envía dos solicitudes de firma simultáneas y reinicia el simulador para
+comprobar que el documento y el trazo se recuperan desde el disco.
+
+Para el Worker profesional de Cloudflare, antes de publicar:
+
+1. Sin credenciales de envío, **Preparar correo** crea un enlace personal y
+   **Abrir correo** prepara un borrador en la aplicación del operador. El operador
+   debe enviarlo. No se conserva el enlace en texto claro en la base de datos.
+   Para activar el envío automático, verifica el dominio remitente en Resend y desactiva el seguimiento de
+   clics para preservar el enlace personal. Configura los secretos del Worker
+   con `npx wrangler secret put RESEND_API_KEY --config wrangler.production.jsonc`
+   y `npx wrangler secret put AGREEMENT_FROM --config wrangler.production.jsonc`.
+   Usa una clave limitada a envíos y una dirección verificada como remitente.
+   Conserva el secreto existente `ACCESS_EMAILS`.
+2. Comprueba que el subdominio `firma.sistemamoodchiliar.com` esté disponible.
+   La configuración de producción lo asigna al mismo Worker. Mantén el panel
+   en Cloudflare Access. El subdominio de firma solo sirve los cuatro archivos
+   de firma y los POST de consulta y aceptación. No publiques el servidor local.
+3. Tras autorizar la publicación, despliega con
+   `npx wrangler deploy --config wrangler.production.jsonc`. Comprueba sin sesión
+   que el panel requiera acceso, que el subdominio de firma devuelva 404 en
+   `/api` y que `/firma.html` sin enlace no muestre ningún acuerdo.
+4. Con una reserva ficticia y una dirección de prueba autorizada, confirma
+   la recepción, la firma, el bloqueo del segundo intento y el historial.
+   El aviso de envío indica aceptación por el proveedor, sin confirmar entrega.
+
 Sistema administrativo local en español para clientes, salidas, reservas y cobros.
 
 ## Inicio
@@ -14,7 +92,9 @@ Requiere Node.js 22.13 o posterior. Ejecuta `npm start` en este directorio y abr
 
 Los montos se guardan como centavos y los totales de colones y dólares se muestran por separado.
 El panel calcula los vencimientos con la fecha de Costa Rica. Las cancelaciones sin abonos liberan cupos
-y quedan en el historial. Los itinerarios y observaciones se guardan como texto.
+y quedan en el historial. Eliminar, en Reservas, borra la reserva con sus abonos, facturas, pasaportes
+y acuerdos, y no se puede deshacer. Si tiene abonos, facturas o acuerdos firmados, pide escribir su número.
+Los itinerarios y observaciones se guardan como texto.
 
 SQLite guarda los datos en `data/mood.sqlite`. Para respaldar el sistema, ciérralo normalmente
 antes de copiar la carpeta `data`. El servidor escucha únicamente en la computadora local.
@@ -66,6 +146,17 @@ comprueba esa lista en la variable secreta `ACCESS_EMAILS`, como correos separad
 Antes de desplegar este código en producción, configura ese secreto con
 `npx wrangler secret put ACCESS_EMAILS --config wrangler.production.jsonc`.
 Nunca incluyas la lista privada ni las bases de datos en Git.
+
+## Entorno de prueba
+
+`wrangler.pruebas.jsonc` publica el Worker `moodchiliar-pruebas`, con `pruebas-worker.mjs` como entrada.
+Tiene su propia base, con reservas ficticias, y nunca usa la de producción. No envía correos: los guarda
+en la página `/correos`, donde se abren con sus adjuntos y enlaces de firma. Esa página también
+restablece los datos ficticios. El panel pide el usuario `moodchiliar` y la clave del secreto
+`PANEL_PASSWORD`. No configures ahí `RESEND_API_KEY` ni cargues datos de clientes reales.
+
+    npx wrangler deploy --config wrangler.pruebas.jsonc
+    npx wrangler secret put PANEL_PASSWORD --config wrangler.pruebas.jsonc
 
 ### Diseño de la pantalla de acceso
 
