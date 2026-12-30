@@ -17,13 +17,23 @@ function planOf(payments) {
 }
 
 // Repite cada trazo del PDF como SVG para mostrar el contrato en la página de firma.
-function mirror(page,families) {
+// Las letras van como dibujo: en iPhone, el navegador convierte teléfonos y correos en enlaces y los borra del SVG.
+function mirror(page) {
   const parts = [], n = value => value.toFixed(2)
-  const esc = value => value.replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';')
   const paint = color => 'rgb('+['red','green','blue'].map(key=>Math.round(color[key]*255)).join(',')+')'
   const svg = {
     drawImage:(_,o)=>`<image href="/contrato-viaje-v1.jpg" x="${n(o.x)}" y="0" width="${n(o.width)}" height="${n(o.height)}"/>`,
-    drawText:(text,o)=>`<text x="${n(o.x)}" y="${n(792-o.y)}" font-size="${n(o.size)}" font-family="${families.get(o.font)}" fill="${paint(o.color)}">${esc(text)}</text>`,
+    drawText(text,o) {
+      const {font} = o.font.embedder, scale = o.size/font.unitsPerEm
+      const {glyphs,positions} = font.layout(text)
+      let x = 0
+      const letters = glyphs.map((glyph,i)=>{
+        const at = positions[i], shape = `<path transform="translate(${x+at.xOffset} ${at.yOffset})" d="${glyph.path.toSVG()}"/>`
+        x += at.xAdvance
+        return shape
+      })
+      return `<g transform="translate(${n(o.x)} ${n(792-o.y)}) scale(${scale} ${-scale})" fill="${paint(o.color)}">${letters.join('')}</g>`
+    },
     drawLine:o=>`<line x1="${n(o.start.x)}" y1="${n(792-o.start.y)}" x2="${n(o.end.x)}" y2="${n(792-o.end.y)}" stroke="${paint(o.color)}" stroke-width="${o.thickness}" stroke-linecap="round"/>`,
     drawRectangle:o=>`<rect x="${n(o.x)}" y="${n(792-o.y-o.height)}" width="${n(o.width)}" height="${n(o.height)}" fill="${paint(o.color)}"/>`,
     drawCircle:o=>`<circle cx="${n(o.x)}" cy="${n(792-o.y)}" r="${o.size}" fill="${paint(o.color)}"/>`
@@ -45,7 +55,7 @@ export async function contractPdf(content,{assets,number}) {
   const regular = await doc.embedFont(assets.text)
   const bold = await doc.embedFont(assets.bold)
   const script = await doc.embedFont(assets.script)
-  const page = mirror(sheet,new Map([[regular,'Contrato'],[bold,'Contrato Negrita'],[script,'Contrato Firma']]))
+  const page = mirror(sheet)
   const allowed = new Set(regular.getCharacterSet())
   const safe = value => Array.from(String(value ?? '').normalize('NFC').replace(/\s+/g,' ').trim(),c=>
     allowed.has(c.codePointAt(0)) ? c : '?').join('')
