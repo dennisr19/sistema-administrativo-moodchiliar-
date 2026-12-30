@@ -104,7 +104,12 @@ test('Contrato cliente: datos de la reserva, envío único y firma por correo',{
   const {contractPdf} = await import('./public/contrato-pdf.js'), {contractAssets} = await import('./public/contrato-campos.js')
   const assets = await contractAssets(path=>env.ASSETS.fetch(origin+path))
   const drawn = await contractPdf(signedCopy.content,{assets,number:'CV-000001'})
-  assert.match(drawn.preview,/Firmado electrónicamente/)
+  // Sin texto en el SVG: el iPhone borraba el teléfono y el correo al convertirlos en enlaces.
+  assert.ok(!drawn.preview.includes('<text') && !/NaN|undefined/.test(drawn.preview))
+  const withoutContact = {...signedCopy.content,booking:{...signedCopy.content.booking,phone:'',email:''}}
+  const shapes = html=>html.match(/<path /g).length
+  assert.equal(shapes(drawn.preview)-shapes((await contractPdf(withoutContact,{assets,number:'CV-000001'})).preview),
+    '+506 8888-7777'.length+'maria@example.com'.length)
   if (process.env.CONTRACT_PDF) await writeFile(process.env.CONTRACT_PDF+'.firmado.pdf',drawn.bytes)
 
   // Otra reserva de la misma salida reutiliza los servicios, sin datos personales ajenos.
