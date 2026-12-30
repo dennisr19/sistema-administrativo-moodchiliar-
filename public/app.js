@@ -322,7 +322,7 @@ function edit(type,id,clientId) {
       ${field('Fecha de regreso','new_return','date',state.today)}
       ${field('Cupos de la salida','new_capacity','number',1,'min="1" max="10000"')}
       </div>` : '') + notes('Notas de la reserva',b?.notes) +
-      `</fieldset><fieldset><legend>Pagos</legend><div class="form-grid">` +
+      `</fieldset>${contracts.bookingFields(id,clientId,tripChoices[0]?.[0])}<fieldset><legend>Pagos</legend><div class="form-grid">` +
       select('Moneda','currency',[['CRC','Colones (CRC)'],['USD','Dólares (USD)']],b?.currency) +
       field('Total acordado','amount','number',b ? b.amount/100 : '', 'required min="0.01" step="0.01"') +
       field('Fecha límite del saldo','due','date',b?.due || state.today,'required') +
@@ -567,7 +567,7 @@ document.addEventListener('input', event => {
   if (event.target.id === 'filter') { filter = event.target.value; renderContent() }
 })
 document.addEventListener('change', event => {
-  if (form.contains(event.target)) { updateBookingFields(); updatePaymentReference() }
+  if (form.contains(event.target)) { contracts.prefill(event.target,form); updateBookingFields(); updatePaymentReference() }
   if (event.target.id === 'report-month') { reports.select(event.target.value); renderContent() }
 })
 document.addEventListener('click', event => {
@@ -680,7 +680,7 @@ form.addEventListener('submit',async event => {
     }
     try {
       await refresh(); render()
-      if (type==='contractData') edit('detail',Number(id))
+      if (type==='contractData' || (type==='booking' && id)) edit('detail',Number(id))
     }
     catch { el('#notice').textContent = 'Cambios guardados. Recarga la página para actualizar la vista.' }
   } catch (error) { el('#error').textContent = error.message }
