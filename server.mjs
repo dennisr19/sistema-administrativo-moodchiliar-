@@ -17,8 +17,11 @@ publicFiles.set('/terminos-ce246b20.pdf',['terminos-ce246b20.pdf','application/p
 publicFiles.set('/trazo.js',['trazo.js','text/javascript'])
 for (const [ext,type] of [['html','text/html'],['js','text/javascript'],['css','text/css']])
   publicFiles.set('/firma.'+ext,['firma.'+ext,type])
-for (const name of ['contratos.js','contrato-campos.js','contrato-pdf.js','entorno-pdf.js'])
+for (const name of ['contratos.js','contrato-campos.js','contrato-pdf.js','entorno-pdf.js','fontkit.min.js','firma-contrato.js'])
   publicFiles.set('/'+name,[name,'text/javascript'])
+publicFiles.set('/firma-contrato.html',['firma-contrato.html','text/html'])
+for (const name of ['contrato-texto.ttf','contrato-negrita.ttf','contrato-firma.ttf'])
+  publicFiles.set('/'+name,[name,'font/ttf'])
 publicFiles.set('/contrato-viaje-v1.jpg',['contrato-viaje-v1.jpg','image/jpeg'])
 const origin = 'http://127.0.0.1:' + port
 createServer(async (req, res) => {
@@ -44,7 +47,7 @@ createServer(async (req, res) => {
       req.setEncoding('utf8')
       for await (const chunk of req) {
         body += chunk
-        if (body.length > (req.url === '/api/booking' ? 7020000 : ['/api/agreement','/api/sign'].includes(req.url) ? 80000 : 16384)) { json(413, {error:'Solicitud demasiado grande.'}); return }
+        if (body.length > (req.url === '/api/booking' ? 7020000 : ['/api/agreement','/api/sign','/api/contractSign'].includes(req.url) ? 80000 : 16384)) { json(413, {error:'Solicitud demasiado grande.'}); return }
       }
       const input = JSON.parse(body)
       if (!input || typeof input !== 'object' || Array.isArray(input)) throw new RangeError('Solicitud inválida.')

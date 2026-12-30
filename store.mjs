@@ -133,6 +133,7 @@ export function createStore({list,get,run}) {
     for (const table of ['agreement_templates','agreement_signatures']) {
       run('DELETE FROM '+table+' WHERE agreement IN (SELECT id FROM agreements WHERE booking=?)',id)
     }
+    run('DELETE FROM client_contract_signatures WHERE contract IN (SELECT id FROM client_contracts WHERE booking=?)',id)
     for (const table of ['client_contracts','client_contract_data','agreements','payment_documents','payments','passports']) run('DELETE FROM '+table+' WHERE booking=?',id)
     run('DELETE FROM bookings WHERE id=?',id)
     return {deleted:id}
@@ -142,6 +143,8 @@ export function createStore({list,get,run}) {
     if (action === 'contractView') return travel.view(data)
     if (action === 'contractData') return travel.saveData(data)
     if (action === 'contractSend') return travel.issue(data)
+    if (action === 'contractRevoke') return travel.revoke(data)
+    if (['contractReview','contractSign'].includes(action)) return travel.access(action,data)
     if (action==='agreement') return contracts.issue(data)
     if (action==='review' || action==='sign') return contracts.access(action,data)
     if (action==='revoke') {

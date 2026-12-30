@@ -1,12 +1,13 @@
 import './entorno-pdf.js'
 import './pdf-lib.min.js'
-import { included,excluded,packageTypes } from './contrato-campos.js'
+import './fontkit.min.js'
+import { included,excluded,packageTypes,paymentMethods } from './contrato-campos.js'
 
 // Las coordenadas son píxeles de la plantilla de 1024 x 1536, centrada en una hoja carta.
 const scale = 792/1536, left = (612-1024*scale)/2
 const includedRows = [687,709,730,751,772,793,814,836,857,879,901]
 const excludedRows = [687,709,730,751,773,814,836,858]
-const methodRows = [['Transferencia',809],['SINPE Móvil',829],['Tarjeta',850],['Efectivo',870]]
+const methodRows = [809,829,850,870]
 const planRows = [949,977,1005,1033,1062,1091]
 
 function planOf(payments) {
@@ -15,26 +16,45 @@ function planOf(payments) {
   return [...payments.slice(0,4),{amount:rest.reduce((sum,p)=>sum+p.amount,0),date:rest.at(-1).date}]
 }
 
-export async function contractPdf(content,{templateBytes,number}) {
-  const {PDFDocument,StandardFonts,rgb,PDFName,PDFString,LineCapStyle} = globalThis.PDFLib
+// Repite cada trazo del PDF como SVG para mostrar el contrato en la página de firma.
+function mirror(page,families) {
+  const parts = [], n = value => value.toFixed(2)
+  const esc = value => value.replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';')
+  const paint = color => 'rgb('+['red','green','blue'].map(key=>Math.round(color[key]*255)).join(',')+')'
+  const svg = {
+    drawImage:(_,o)=>`<image href="/contrato-viaje-v1.jpg" x="${n(o.x)}" y="0" width="${n(o.width)}" height="${n(o.height)}"/>`,
+    drawText:(text,o)=>`<text x="${n(o.x)}" y="${n(792-o.y)}" font-size="${n(o.size)}" font-family="${families.get(o.font)}" fill="${paint(o.color)}">${esc(text)}</text>`,
+    drawLine:o=>`<line x1="${n(o.start.x)}" y1="${n(792-o.start.y)}" x2="${n(o.end.x)}" y2="${n(792-o.end.y)}" stroke="${paint(o.color)}" stroke-width="${o.thickness}" stroke-linecap="round"/>`,
+    drawRectangle:o=>`<rect x="${n(o.x)}" y="${n(792-o.y-o.height)}" width="${n(o.width)}" height="${n(o.height)}" fill="${paint(o.color)}"/>`,
+    drawCircle:o=>`<circle cx="${n(o.x)}" cy="${n(792-o.y)}" r="${o.size}" fill="${paint(o.color)}"/>`
+  }
+  const draw = Object.fromEntries(Object.entries(svg).map(([name,view])=>[name,(...args)=>{ parts.push(view(...args)); page[name](...args) }]))
+  return {...draw,html:()=>`<svg viewBox="0 0 612 792" role="img" aria-label="Contrato de viaje">${parts.join('')}</svg>`}
+}
+
+// Devuelve los bytes del PDF y la misma hoja en SVG.
+export async function contractPdf(content,{assets,number}) {
+  const {PDFDocument,rgb,PDFName,PDFString,LineCapStyle} = globalThis.PDFLib
   const {booking:b,fields:f,payments,signature,issuedOn} = content
   const doc = await PDFDocument.create()
   doc.setTitle('Contrato de viaje '+number)
   doc.setAuthor('Moodchiliar Travels')
   doc.setLanguage('es-CR')
-  const page = doc.addPage([612,792])
-  const regular = await doc.embedFont(StandardFonts.Helvetica)
-  const bold = await doc.embedFont(StandardFonts.HelveticaBold)
-  const italic = await doc.embedFont(StandardFonts.TimesRomanItalic)
+  doc.registerFontkit(globalThis.fontkit)
+  const sheet = doc.addPage([612,792])
+  const regular = await doc.embedFont(assets.text)
+  const bold = await doc.embedFont(assets.bold)
+  const script = await doc.embedFont(assets.script)
+  const page = mirror(sheet,new Map([[regular,'Contrato'],[bold,'Contrato Negrita'],[script,'Contrato Firma']]))
   const allowed = new Set(regular.getCharacterSet())
   const safe = value => Array.from(String(value ?? '').normalize('NFC').replace(/\s+/g,' ').trim(),c=>
     allowed.has(c.codePointAt(0)) ? c : '?').join('')
   const ink = rgb(.04,.1,.28), white = rgb(1,1,1)
   const X = px => left+px*scale, Y = px => 792-px*scale
-  page.drawImage(await doc.embedJpg(templateBytes),{x:left,y:0,width:1024*scale,height:792})
+  page.drawImage(await doc.embedJpg(assets.template),{x:left,y:0,width:1024*scale,height:792})
 
   // Escribe sobre la línea y reduce la letra solo cuando el dato no cabe.
-  function write(value,x0,x1,line,{font=regular,size=8.2,center=false}={}) {
+  function write(value,x0,x1,line,{font=regular,size=9,center=false}={}) {
     const text = safe(value)
     if (!text) return
     const room = (x1-x0)*scale-2
@@ -42,7 +62,7 @@ export async function contractPdf(content,{templateBytes,number}) {
     const shift = center ? (room-font.widthOfTextAtSize(text,fitted))/2 : 0
     page.drawText(text,{x:X(x0)+1+shift,y:Y(line)+2.2,size:fitted,font,color:ink})
   }
-  function date(value,slots,line,{size=8.2,short=false}={}) {
+  function date(value,slots,line,{size=9,short=false}={}) {
     if (!value) return
     const [year,month,day] = value.split('-')
     ;[day,month,short ? year.slice(2) : year].forEach((part,i)=>write(part,...slots[i],line,{size,center:true}))
@@ -85,7 +105,7 @@ export async function contractPdf(content,{templateBytes,number}) {
   write(amount(f.perPerson || b.amount/b.pax),844,976,693)
   write(b.pax,804,912,717)
   write(amount(b.amount),805,976,742,{font:bold})
-  for (const [method,y] of methodRows) if (payments.some(p=>p.method===method)) mark(678,y)
+  paymentMethods.forEach((method,i)=>{ if (f.methods.includes(method)) mark(678,methodRows[i]) })
 
   const planDates = [[899,917],[927,945],[956,977]]
   planOf(payments).forEach((p,i)=>{
@@ -121,9 +141,9 @@ export async function contractPdf(content,{templateBytes,number}) {
   if (signature) {
     drawInk(signature.ink,64,336,1249,1287)
     date(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Costa_Rica',dateStyle:'short'}).format(signature.signed),clientDates,1381)
-    write('Firmado en el acuerdo de servicios #'+signature.agreement,180,336,1301,{size:5})
+    write('Firmado electrónicamente por el titular',180,336,1301,{size:5.5})
   }
-  write(f.reception,392,654,1286,{font:italic,size:15})
+  write(f.reception,392,654,1286,{font:script,size:20})
   write(f.reception,450,654,1326)
   if (f.reception) write('Recepción',445,654,1354)
   date(issuedOn,[[440,472],[486,518],[533,578]],1381)
@@ -143,9 +163,9 @@ export async function contractPdf(content,{templateBytes,number}) {
 
   // Contacto del pie con enlaces activos: WhatsApp, correo y página web.
   const links = [['https://wa.me/50660223495',1436,1460],['mailto:moodchiliartravels@gmail.com',1461,1484],['https://www.moodchiliartravels.com',1485,1510]]
-  page.node.set(PDFName.of('Annots'),doc.context.obj(links.map(([url,y0,y1])=>doc.context.register(doc.context.obj({
+  sheet.node.set(PDFName.of('Annots'),doc.context.obj(links.map(([url,y0,y1])=>doc.context.register(doc.context.obj({
     Type:'Annot',Subtype:'Link',Rect:[X(310),Y(y1),X(545),Y(y0)],Border:[0,0,0],
     A:{Type:'Action',S:'URI',URI:PDFString.of(url)}
   })))))
-  return doc.save()
+  return {bytes:await doc.save(),preview:page.html()}
 }

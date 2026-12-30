@@ -4,7 +4,7 @@ import { schema,createStore } from './store.mjs'
 import { deliver,invitationMessage,termsId,termsHash } from './agreements.mjs'
 import { deliverContract } from './contracts.mjs'
 import { contractPdf } from './public/contrato-pdf.js'
-import { template } from './public/contrato-campos.js'
+import { contractAssets } from './public/contrato-campos.js'
 import { Buffer } from 'node:buffer'
 
 const responseHeaders = {
@@ -17,7 +17,7 @@ const json = (body,status=200) => Response.json(body,{status,headers:responseHea
 const digest = value => createHash('sha256').update(value).digest()
 const maxBookingBytes = 7_020_000
 const actions = new Set(['client','trip','booking','payment','cancel','delete','document','agreement','review','sign','archive','revoke',
-  'contractView','contractData','contractSend'])
+  'contractView','contractData','contractSend','contractRevoke','contractReview','contractSign'])
 
 export class MoodchiliarStore extends DurableObject {
   constructor(ctx,env) {
@@ -54,9 +54,9 @@ export class MoodchiliarStore extends DurableObject {
       if (request.headers.get('Origin') !== origin || request.headers.get('Content-Type') !== 'application/json') {
         return json({error:'Origen inválido.'},403)
       }
-      if (action==='agreement' && !this.mail.SIGNING_HOST)
+      if (['agreement','contractSend'].includes(action) && !this.mail.SIGNING_HOST)
         return json({error:'Falta configurar el dominio de firma.'},503)
-      const limit = action === 'booking' ? maxBookingBytes : ['agreement','sign'].includes(action) ? 80000 : 16384
+      const limit = action === 'booking' ? maxBookingBytes : ['agreement','sign','contractSign'].includes(action) ? 80000 : 16384
       const parts = []
       let size = 0
       const reader = request.body?.getReader()
@@ -85,33 +85,32 @@ export class MoodchiliarStore extends DurableObject {
         if (digest(pdf).toString('hex')!==termsHash) throw new RangeError('No se pudo verificar el PDF original.')
         if (automatic) attachment=pdf.toString('base64')
       }
-      let templateBytes
+      let assets
       if (action==='contractSend') {
         if (!automatic) return json({error:'Falta configurar el envío de correos.'},503)
-        const response=await this.mail.ASSETS.fetch(origin+'/'+template)
-        if (!response.ok) throw new RangeError('No se pudo cargar la plantilla del contrato.')
-        templateBytes=await response.arrayBuffer()
+        assets=await contractAssets(path=>this.mail.ASSETS.fetch(origin+path))
       }
       const result = this.storage.transactionSync(()=>this.store.save(action,input))
       const record=action==='review'?result:action==='archive'?result.agreement:null
       if (record?.template===termsId) record.pages=await (await asset('json')).json()
       if (action==='agreement') {
         if (!automatic) return json({ok:true,draft:invitationMessage(result,this.mail.SIGNING_HOST)})
-        if (!await deliver(result,this.mail,attachment)) {
+        const problem=await deliver(result,this.mail,attachment)
+        if (problem) {
           this.store.revokeToken(result.token)
-          return json({error:'No se confirmó el envío. El enlace se anuló. Actualiza la página y vuelve a intentarlo.'},502)
+          return json({error:problem+' El enlace se anuló. Actualiza la página y vuelve a intentarlo.'},502)
         }
         return json({ok:true})
       }
       if (action==='contractSend') {
-        let sent=false
+        let problem='No se pudo generar el PDF.'
         try {
-          const pdf=await contractPdf(result.content,{templateBytes,number:result.number})
-          sent=await deliverContract(result,this.mail,Buffer.from(pdf).toString('base64'))
+          const {bytes:pdf}=await contractPdf(result.content,{assets,number:result.number})
+          problem=await deliverContract(result,this.mail,Buffer.from(pdf).toString('base64'))
         } catch (error) { console.error('Error al generar el contrato',error.name) }
-        this.store.finishContract(result.id,sent)
-        return sent ? json({ok:true,number:result.number,email:result.email}) :
-          json({error:'No se confirmó el envío del contrato. Vuelve a intentarlo.'},502)
+        this.store.finishContract(result.id,!problem)
+        return problem ? json({error:problem+' El contrato no se envió y su enlace se anuló.'},502) :
+          json({ok:true,number:result.number,email:result.email})
       }
       return json({ok:true,...result})
     } catch (error) {

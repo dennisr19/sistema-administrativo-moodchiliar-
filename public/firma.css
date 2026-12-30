@@ -20,3 +20,7 @@ button:disabled { opacity:.6 }
 #pages img { display:block; margin:14px auto; border:1px solid #dbe8e6 }
 @media print { #pages img { break-inside:avoid; max-height:90vh; object-fit:contain } }
 @media print { button,form { display:none } main { margin:0; padding:0; border:none } }
+@font-face { font-family:'Contrato'; src:url('/contrato-texto.ttf') }
+@font-face { font-family:'Contrato Negrita'; src:url('/contrato-negrita.ttf') }
+@font-face { font-family:'Contrato Firma'; src:url('/contrato-firma.ttf') }
+#contract svg { display:block; width:100%; margin:16px 0; border:1px solid #dbe8e6 }

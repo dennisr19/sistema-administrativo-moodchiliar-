@@ -1,7 +1,7 @@
 // Entorno de prueba: base propia con datos ficticios y correos simulados. No usa nada de producción.
 import { Buffer } from 'node:buffer'
 import panel,{ MoodchiliarStore } from './worker.mjs'
-import { termsId } from './agreements.mjs'
+import { termsId,signingRequest,signingAsset } from './agreements.mjs'
 
 const headers = {
   'Cache-Control':'no-store',
@@ -11,7 +11,6 @@ const headers = {
   'Referrer-Policy':'same-origin',
   'X-Robots-Tag':'noindex'
 }
-const publicPaths = ['/firma','/firma.html','/firma.js','/firma.css','/trazo.js']
 const banner = 'Entorno de prueba · Usa solo datos ficticios. Los correos no se envían: <a href="/correos">ver correos simulados</a>.'
 const esc = value => String(value).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
 const page = (body,status=200) => new Response(`<!doctype html><html lang="es"><head><meta charset="utf-8">
@@ -19,7 +18,7 @@ const page = (body,status=200) => new Response(`<!doctype html><html lang="es"><
 <link rel="stylesheet" href="/firma.css"></head><body><main><header>Moodchiliar Travels · Entorno de prueba</header>${body}</main></body></html>`,
   {status,headers:{...headers,'Content-Type':'text/html; charset=utf-8'}})
 
-const tables = ['client_contracts','client_contract_data','agreement_templates','agreement_signatures','agreements',
+const tables = ['client_contract_signatures','client_contracts','client_contract_data','agreement_templates','agreement_signatures','agreements',
   'payment_documents','payments','passports','bookings','trips','clients','test_mail_files','test_mail']
 const ink = [[60,300,120,80,180,310,240,120,300,300],[330,200,420,170,520,240,700,150],[100,340,760,330]]
 
@@ -58,7 +57,7 @@ export class MoodchiliarTestStore extends MoodchiliarStore {
     save('booking',{...trip,new_client_name:'Ana Prueba Firmada',new_client_phone:'00000001',new_client_email:'ana@example.com',
       pax:2,due:day(60),currency:'USD',amount:1700,notes:'Reserva ficticia con el acuerdo firmado',
       initial_amount:500,initial_method:'SINPE Móvil',initial_date:day(-3),initial_reference:'PRUEBA-1',
-      contract_fields:'1',identification:'0-0000-0001',included_0:'on',included_2:'on',included_3:'on'})
+      contract_fields:'1',identification:'0-0000-0001',included_0:'on',included_2:'on',included_3:'on',method_1:'on'})
     save('booking',{trip:1,new_client_name:'Luis Prueba Pendiente',new_client_phone:'00000002',new_client_email:'luis@example.com',
       pax:3,due:day(60),currency:'USD',amount:2550,notes:'Reserva ficticia sin acuerdo firmado',
       initial_amount:300,initial_method:'Efectivo',initial_date:day(-1)})
@@ -111,9 +110,10 @@ export default {
     const {pathname} = new URL(request.url)
     const store = () => env.TEST_STORE.getByName('pruebas').fetch(request)
     let response
-    if (request.method==='POST' && ['/api/review','/api/sign'].includes(pathname)) return store()
-    if (request.method==='GET' && publicPaths.includes(pathname)) {
-      response = await env.ASSETS.fetch(pathname==='/firma.html' ? new URL('/firma',request.url).href : request)
+    const kind = signingRequest(request.method,pathname)
+    if (kind==='api') return store()
+    if (kind==='file') {
+      response = await signingAsset(request,env)
     } else if (pathname==='/correos' || pathname.startsWith('/correos/')) {
       // El panel comprueba la clave antes de llamar al almacén.
       const access = await panel.fetch(new Request(new URL('/api',request.url),{headers:request.headers}),{...env,STORE:{getByName:()=>({fetch:()=>new Response(null)})}})

@@ -273,3 +273,4 @@ form[data-type="delete"] [type=submit]{background:#a3271b;border-color:#a3271b;b
 dialog:has(#contract-panel),dialog:has(.check-list){width:min(760px,calc(100vw - 24px))}
 #contract-status:empty{display:none}
 .check-title{margin:4px 0 6px;font-weight:600}
+.check-note{margin:6px 0 0;font-size:.875rem;opacity:.8}

@@ -48,7 +48,8 @@ test('Cloudflare local: firma concurrente, aislamiento y persistencia en disco',
   const publicPost=(action,body)=>mf.dispatchFetch(client+'/api/'+action,request(client,body))
   assert.equal((await mf.dispatchFetch(admin+'/api')).status,403)
   assert.equal((await mf.dispatchFetch(client+'/api')).status,404)
-  assert.equal((await publicPost('archive',{id:1})).status,404)
+  for (const action of ['archive','contractView','contractSend','contractRevoke'])
+    assert.equal((await publicPost(action,{id:1})).status,404)
   const email='prueba@example.invalid'
   const booking=await internal('/api/booking',{new_client_name:'Ana Prueba',new_client_phone:'88888888',
     new_client_email:email,trip:'',new_destination:'Prueba',new_departure:'2030-01-01',new_return:'2030-01-08',

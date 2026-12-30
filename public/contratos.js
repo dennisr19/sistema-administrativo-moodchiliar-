@@ -1,4 +1,4 @@
-import { included,excluded,packageTypes,contractNumber,template } from './contrato-campos.js'
+import { included,excluded,packageTypes,paymentMethods,contractNumber,contractAssets } from './contrato-campos.js'
 
 export function createContracts({el,esc,money,action,field,select,openDialog,getState}) {
   let shown = null
@@ -9,7 +9,10 @@ export function createContracts({el,esc,money,action,field,select,openDialog,get
     return result
   }
   const when = ms => new Date(ms).toLocaleString('es-CR',{timeZone:'America/Costa_Rica'})
-  const labels = {sent:'Enviado',pending:'Envío sin confirmar',failed:'No se confirmó el envío'}
+  const labelOf = row => row.signed ? 'Firmado por '+row.signer+' · '+when(row.signed) :
+    row.status==='failed' ? 'No se envió' : !row.active ? 'Enlace anulado' : row.expires<=Date.now() ? 'Enlace vencido' :
+    row.changed ? 'Los datos cambiaron: vuelve a enviarlo' :
+    (row.status==='sent' ? 'Enviado' : 'Envío sin confirmar')+' · Pendiente de firma hasta '+when(row.expires)
   const placeholder = b => b.cancelled ? '' : `<h3>Contrato cliente</h3><div id="contract-panel" data-booking="${b.id}"><p>Cargando…</p></div>`
   const panel = id => { const box = el('#contract-panel'); return box?.dataset.booking===String(id) ? box : null }
 
@@ -20,38 +23,42 @@ export function createContracts({el,esc,money,action,field,select,openDialog,get
       const box = panel(id)
       if (!box) return
       shown = {id,...result}
-      const {content:{booking:b,fields:f,signature},missing,contracts} = result
+      const {content:{booking:b,fields:f},missing,contracts} = result
       const automatic = getState().automatic
       const services = [...f.included,f.includedOther].filter(Boolean)
       box.innerHTML = `<p>Para <strong>${esc(b.email || 'Sin correo')}</strong> · ${money(b.amount,b.currency)}${f.type ? ' · '+esc(f.type) : ''}<br>
         ${services.length ? 'Incluye: '+esc(services.join(', ')) : 'Sin servicios marcados'}<br>
-        ${signature ? 'Con la firma del cliente del acuerdo #'+signature.agreement : 'Sale sin firma del cliente mientras no firme el acuerdo de servicios de esta reserva'}</p>
+        ${f.methods.length ? 'Forma de pago: '+esc(f.methods.join(', ')) : 'Sin forma de pago'}<br>
+        El correo lleva el PDF y un enlace para que el cliente lo firme.</p>
         ${missing.length ? `<p class="empty">Falta para enviarlo: ${esc(missing.join(', '))}.</p>` : ''}
         ${automatic ? '' : '<p class="empty">El envío por correo solo funciona en el sistema en línea.</p>'}
         <div class="row-actions">${action('Enviar contrato al cliente','contractSend',id,true)}
           ${missing.length ? action('Completar en la reserva','booking',id) : ''}${action('Ver PDF','contractPreview',id)}${action('Más datos (opcional)','contractData',id)}</div>
         <p id="contract-status" role="status">${esc(message)}</p>
-        ${contracts.length ? `<ul class="receipt-list">${contracts.map(row=>`<li><span>${contractNumber(row.id)} · ${labels[row.status]}
-          · ${esc(row.email)} · ${when(row.created)}</span>${action('Descargar PDF','contractDownload',row.id)}</li>`).join('')}</ul>` : ''}`
+        ${contracts.length ? `<ul class="receipt-list">${contracts.map(row=>`<li><span>${contractNumber(row.id)} · ${esc(labelOf(row))}<br>
+          <small>Para ${esc(row.email)} · ${when(row.created)}</small></span><span class="row-actions">${action('Descargar PDF','contractDownload',row.id)}
+          ${row.active && !row.signed && row.status!=='failed' ? action('Anular enlace','contractRevoke',row.id) : ''}</span></li>`).join('')}</ul>` : ''}`
       box.querySelector('[data-action=contractSend]').disabled = Boolean(missing.length || !automatic)
     } catch (error) { const box = panel(id); if (box) box.textContent = error.message }
   }
   const checks = (names,prefix,chosen) => `<div class="check-list">${names.map((name,i)=>
     `<label><input type="checkbox" name="${prefix}_${i}" ${chosen.includes(name) ? 'checked' : ''}>${esc(name)}</label>`).join('')}</div>`
-  const blank = {identification:'',included:[],includedOther:''}
+  const blank = {identification:'',included:[],includedOther:'',methods:[]}
   // Una reserva nueva propone la cédula del mismo cliente y los servicios de la misma salida.
   function known(client,trip) {
     const rows = [...(getState().contractFields || [])].sort((a,b)=>b.booking-a.booking)
     const services = rows.find(row=>row.trip===trip && (row.included.length || row.includedOther)) || blank
     return {identification:rows.find(row=>row.client===client && row.identification)?.identification || '',
-      included:services.included,includedOther:services.includedOther}
+      included:services.included,includedOther:services.includedOther,methods:[]}
   }
   function bookingFields(id,client,trip) {
     const f = id ? (getState().contractFields || []).find(row=>row.booking===id) || blank : known(client,trip)
     return `<fieldset><legend>Contrato cliente</legend><input type="hidden" name="contract_fields" value="1">
       ${field('Cédula del titular','identification','text',f.identification,'maxlength="60" autocomplete="off"')}
       <p class="check-title">Servicios incluidos</p>${checks(included,'included',f.included)}
-      ${field('Otros servicios incluidos','includedOther','text',f.includedOther,'maxlength="60"')}</fieldset>`
+      ${field('Otros servicios incluidos','includedOther','text',f.includedOther,'maxlength="60"')}
+      <p class="check-title">Forma de pago</p>${checks(paymentMethods,'method',f.methods)}
+      <p class="check-note">Los métodos de los abonos registrados se marcan solos.</p></fieldset>`
   }
   function prefill(target,form) {
     if (form.dataset.type!=='booking' || form.dataset.id || !['client','trip'].includes(target.name)) return
@@ -67,7 +74,7 @@ export function createContracts({el,esc,money,action,field,select,openDialog,get
     if (shown?.id!==id) return
     const {booking:b,fields:f} = shown.content
     openDialog('Más datos del contrato · Reserva #'+id,'contractData',`<p>Todo es opcional. Lo que dejes vacío sale en blanco en el contrato.
-      La cédula y los servicios incluidos se cambian en Editar reserva.</p>
+      La cédula, los servicios incluidos y la forma de pago se cambian en Editar reserva.</p>
       <fieldset><legend>Cliente y viaje</legend><div class="form-grid">
       ${field('Fecha de nacimiento','birth','date',f.birth,`max="${getState().today}"`)}
       ${select('Tipo de paquete','type',[['','Sin indicar'],...packageTypes.map(name=>[name,name])],f.type).replace(' required>','>')}
@@ -82,9 +89,8 @@ export function createContracts({el,esc,money,action,field,select,openDialog,get
       ${field('Otros no incluidos','excludedOther','text',f.excludedOther,'maxlength="60"')}</fieldset>`,id)
   }
   async function download(content,number,filename) {
-    const [{contractPdf},response] = await Promise.all([import('./contrato-pdf.js'),fetch('/'+template)])
-    if (!response.ok) throw new Error('No se pudo cargar la plantilla del contrato.')
-    const bytes = await contractPdf(content,{templateBytes:await response.arrayBuffer(),number})
+    const [{contractPdf},assets] = await Promise.all([import('./contrato-pdf.js'),contractAssets(path=>fetch(path))])
+    const {bytes} = await contractPdf(content,{assets,number})
     const url = URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}))
     Object.assign(document.createElement('a'),{href:url,download:filename}).click()
     setTimeout(()=>URL.revokeObjectURL(url),1000)
@@ -93,11 +99,15 @@ export function createContracts({el,esc,money,action,field,select,openDialog,get
     if (type==='contractData') return form(id)
     button.disabled = true
     const status = el('#contract-status')
-    status.textContent = type==='contractSend' ? 'Enviando contrato…' : 'Preparando PDF…'
+    status.textContent = type==='contractSend' ? 'Enviando contrato…' : type==='contractRevoke' ? 'Anulando enlace…' : 'Preparando PDF…'
     try {
       if (type==='contractSend') {
         const {number,email} = await request('contractSend',{id,stamp:shown.stamp})
         return await load(id,'Contrato '+number+' enviado a '+email+'.')
+      }
+      if (type==='contractRevoke') {
+        await request('contractRevoke',{id})
+        return await load(shown.id,'Enlace anulado. El cliente ya no puede firmar ese contrato.')
       }
       if (type==='contractPreview') await download(shown.content,'BORRADOR','Contrato-Moodchiliar-borrador.pdf')
       else {

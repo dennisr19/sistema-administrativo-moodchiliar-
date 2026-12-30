@@ -84,30 +84,48 @@ export function agreements({get,run}) {
 }
 
 export const signingHost = 'firma.sistemamoodchiliar.com'
+// Lo único que el cliente puede abrir sin entrar al panel.
+const signingActions = ['review','sign','contractReview','contractSign'].map(name=>'/api/'+name)
+const signingFiles = ['firma','firma.html','firma.js','firma.css','trazo.js','firma-contrato','firma-contrato.html','firma-contrato.js',
+  'contrato-pdf.js','contrato-campos.js','entorno-pdf.js','pdf-lib.min.js','fontkit.min.js','contrato-viaje-v1.jpg',
+  'contrato-texto.ttf','contrato-negrita.ttf','contrato-firma.ttf'].map(name=>'/'+name)
+export const signingRequest = (method,path) =>
+  method==='POST' && signingActions.includes(path) ? 'api' : method==='GET' && signingFiles.includes(path) ? 'file' : null
+// Workers Assets publica las páginas sin .html. El fragmento con el enlace personal se queda en el navegador.
+export const signingAsset = (request,env) => env.ASSETS.fetch(/\.html$/.test(new URL(request.url).pathname)
+  ? new URL(new URL(request.url).pathname.replace(/\.html$/,''),request.url).href : request)
 export function invitationMessage({email,token},host=signingHost) {
   const link = 'https://'+host+'/firma.html#'+token
   const text = 'Moodchiliar Travels te invita a revisar y firmar el acuerdo de servicios. El enlace es personal y vence en 7 días. No lo compartas.\n\n'+link
   return {to:[email],subject:'Moodchiliar Travels · Acuerdo de servicios',text}
 }
+// Devuelve '' si el correo salió o el motivo por el que no salió.
+const unknown = 'No se confirmó el envío.'
 export async function deliver(invitation,env,attachment) {
   try {
-    if (invitation.template && !attachment) return false
+    if (invitation.template && !attachment) return unknown
     const message=invitationMessage(invitation,env.SIGNING_HOST)
     if (attachment) {
       message.attachments=[{filename:'Acuerdo-Moodchiliar.pdf',content:attachment}]
       message.text='Adjuntamos los términos y condiciones de tu reserva. Para firmar con el dedo, abre el enlace y ve al final de las tres páginas.\n\n'+message.text
     }
     return await sendMail(env,message)
-  } catch { return false }
+  } catch { return unknown }
 }
 export async function sendMail(env,message) {
   try {
     // Solo el entorno de prueba define simulateMail: guarda el correo en vez de enviarlo.
-    if (env.simulateMail) return env.simulateMail(message)
+    if (env.simulateMail) return env.simulateMail(message) ? '' : unknown
     const response = await fetch('https://api.resend.com/emails',{
       method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json'},
       body:JSON.stringify({from:'Moodchiliar Travels <'+env.AGREEMENT_FROM+'>',...message})
     })
-    return response.ok && !!(await response.json()).id
-  } catch { return false }
+    const result = await response.json().catch(()=>({}))
+    if (response.ok && result.id) return ''
+    console.error('Resend rechazó el correo',response.status,result.name)
+    return response.status===401 || /api_key/.test(result.name) ? 'La clave de envío de Resend no es válida.' :
+      response.status===403 ? 'Resend no autoriza el correo remitente. Revisa el dominio verificado.' :
+      response.status===429 ? 'Se alcanzó el límite de envíos de Resend. Intenta más tarde.' :
+      [400,422].includes(response.status) ? 'Resend no aceptó los datos del correo. Revisa la dirección del cliente.' : unknown
+  } catch { return unknown }
 }
