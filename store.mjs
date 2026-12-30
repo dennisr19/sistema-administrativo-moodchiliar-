@@ -115,7 +115,29 @@ export function createStore({list,get,run}) {
       key,booking.client,booking.id,data.kind,issuedOn,booking.currency,isReceipt ? payment.amount : booking.amount,JSON.stringify(content))
     return {document:{id:Number(result.lastInsertRowid),...content}}
   }
+  const hasTable = name => Boolean(get("SELECT name FROM sqlite_master WHERE type='table' AND name=?",name))
+  function deleteBooking(data) {
+    const id = recordId(data.id)
+    const booking = bookings().find(b=>b.id===id)
+    check(booking, 'La reserva ya no existe. Recarga la página.')
+    check(booking.client===Number(data.client) && booking.paid===Number(data.paid), 'La reserva cambió. Recarga la página antes de eliminarla.')
+    const signable = hasTable('agreements')
+    const hasHistory = booking.paid > 0 || get('SELECT id FROM payment_documents WHERE booking=?',id) ||
+      (signable && get('SELECT id FROM agreements WHERE booking=? AND signed IS NOT NULL',id))
+    check(!hasHistory || clean(data.confirm)===String(id), 'Escribe el número de la reserva para confirmar.')
+    if (signable) {
+      for (const table of ['agreement_templates','agreement_signatures']) {
+        if (hasTable(table)) run('DELETE FROM '+table+' WHERE agreement IN (SELECT id FROM agreements WHERE booking=?)',id)
+      }
+      run('DELETE FROM agreements WHERE booking=?',id)
+    }
+    if (hasTable('client_contracts')) run('DELETE FROM client_contracts WHERE booking=?',id)
+    for (const table of ['payment_documents','payments','passports']) run('DELETE FROM '+table+' WHERE booking=?',id)
+    run('DELETE FROM bookings WHERE id=?',id)
+    return {deleted:id}
+  }
   function save(action, data) {
+    if (action === 'delete') return deleteBooking(data)
     if (action === 'document') return issueDocument(data)
     const id = data.id ? recordId(data.id) : null
     if (action === 'client') {

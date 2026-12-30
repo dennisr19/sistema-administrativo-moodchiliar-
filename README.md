@@ -14,7 +14,9 @@ Requiere Node.js 22.13 o posterior. Ejecuta `npm start` en este directorio y abr
 
 Los montos se guardan como centavos y los totales de colones y dólares se muestran por separado.
 El panel calcula los vencimientos con la fecha de Costa Rica. Las cancelaciones sin abonos liberan cupos
-y quedan en el historial. Los itinerarios y observaciones se guardan como texto.
+y quedan en el historial. Eliminar, en Reservas, borra la reserva con sus abonos, facturas, pasaportes
+y acuerdos, y no se puede deshacer. Si tiene abonos, facturas o acuerdos firmados, pide escribir su número.
+Los itinerarios y observaciones se guardan como texto.
 
 SQLite guarda los datos en `data/mood.sqlite`. Para respaldar el sistema, ciérralo normalmente
 antes de copiar la carpeta `data`. El servidor escucha únicamente en la computadora local.

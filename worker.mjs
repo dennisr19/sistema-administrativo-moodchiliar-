@@ -11,7 +11,7 @@ const responseHeaders = {
 const json = (body,status=200) => Response.json(body,{status,headers:responseHeaders})
 const digest = value => createHash('sha256').update(value).digest()
 const maxBookingBytes = 7_020_000
-const actions = new Set(['client','trip','booking','payment','cancel','document'])
+const actions = new Set(['client','trip','booking','payment','cancel','delete','document'])
 
 export class MoodchiliarStore extends DurableObject {
   constructor(ctx,env) {

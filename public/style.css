@@ -264,3 +264,5 @@ dialog:has(.client-documents){width:min(860px,calc(100vw - 24px))}
 }
 .brand img{display:block;width:100%;height:auto}
 @media(max-width:680px){.brand:has(img){width:155px;margin-bottom:9px}}
+button[data-action="delete"]{color:#a3271b;border-color:#e6b8b2}
+form[data-type="delete"] [type=submit]{background:#a3271b;border-color:#a3271b;box-shadow:none}

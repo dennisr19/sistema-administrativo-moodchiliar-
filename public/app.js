@@ -42,7 +42,7 @@ function reserveRows(items, reminder = false) {
     `<span class="badge ${status(b) === 'Vencida' ? 'late' : status(b) === 'Pagada' ? 'paid' : ''}">${status(b)}</span>`,
     `<div class="row-actions">${action('Detalle','detail',b.id)}${!b.cancelled ? action('Factura de reservación','reservationInvoice',b.id) : ''}
       ${!b.cancelled && b.paid>0 ? action('Facturas de pagos','receiptList',b.id) : ''}${!b.cancelled && balance(b) ?
-      action('Abonar','payment',b.id) + (reminder ? action('Recordatorio por WhatsApp','whatsapp',b.id) : '') : ''}</div>`
+      action('Abonar','payment',b.id) + (reminder ? action('Recordatorio por WhatsApp','whatsapp',b.id) : '') : ''}${active === 'bookings' ? action('Eliminar','delete',b.id) : ''}</div>`
   ]), 'No hay reservas para mostrar.')
 }
 const tripRows = items => table(['Destino','Salida','Regreso','Cupos disponibles','Acciones'], [...items].sort(byDate('departure')).map(t => {
@@ -285,7 +285,7 @@ function edit(type,id,clientId) {
   if (type === 'detail' && b) {
     openDialog('Reserva #'+id,'',`<p><strong>${esc(b.name)}</strong> · ${esc(b.destination)}<br>${dateText(b.departure)} · ${b.pax} viajeros</p>
       <p>${status(b)} · Total ${money(b.amount,b.currency)} · Abonado ${money(b.paid,b.currency)}<br>Fecha límite ${dateText(b.due)}</p><p class="booking-notes">${esc(b.notes)}</p>
-      <div class="row-actions">${b.cancelled ? '' : action('Editar','booking',id) + (balance(b) ? action('Abonar','payment',id) + action('WhatsApp','whatsapp',id) : '') + (!b.paid ? action('Cancelar reserva','cancel',id) : '')}</div>
+      <div class="row-actions">${b.cancelled ? '' : action('Editar','booking',id) + (balance(b) ? action('Abonar','payment',id) + action('WhatsApp','whatsapp',id) : '') + (!b.paid ? action('Cancelar reserva','cancel',id) : '')}${action('Eliminar reserva','delete',id)}</div>
       <h3>Pasaportes adjuntos</h3>${passportList(id)}<h3>Historial de abonos</h3>${paymentRows(state.payments.filter(p=>p.booking===id))}`)
   }
   if (type === 'receiptList' && b) {
@@ -295,6 +295,24 @@ function edit(type,id,clientId) {
         <strong>${money(p.amount,b.currency)}</strong></span>${action('Emitir factura de pago','paymentReceipt',p.id)}</li>`).join('')}</ul>`)
   }
   if (type === 'cancel' && b) openDialog('Cancelar reserva',type,`<p>Se liberarán ${b.pax} cupos de ${esc(b.destination)}. La reserva quedará en el historial.</p>`,id)
+  if (type === 'delete' && b) {
+    const count = (total,one,many) => total ? [`${total} ${total === 1 ? one : many}`] : []
+    const own = items => (items || []).filter(item=>item.booking===id)
+    const documents = own(state.documents).length
+    const signed = own(state.agreements).filter(item=>item.signed).length
+    const lost = [
+      ...count(own(state.payments).length,'abono','abonos').map(text=>`${text} por ${money(b.paid,b.currency)}`),
+      ...count(documents,'factura emitida','facturas emitidas'),
+      ...count(own(state.passports).length,'pasaporte adjunto','pasaportes adjuntos'),
+      ...count(signed,'acuerdo firmado','acuerdos firmados')
+    ]
+    openDialog('Eliminar reserva #'+id,type,`<p><strong>${esc(b.name)}</strong> · ${esc(b.destination)}<br>${dateText(b.departure)} · ${b.pax} viajeros · Total ${money(b.amount,b.currency)}</p>
+      ${lost.length ? `<p>También se eliminará lo siguiente:</p><ul>${lost.map(text=>`<li>${text}</li>`).join('')}</ul>` : ''}
+      <p>${b.cancelled ? '' : 'Se liberarán los cupos. '}La reserva dejará de aparecer en los reportes. El cliente y la salida se conservan. <strong>Esta acción no se puede deshacer.</strong></p>
+      <input type="hidden" name="client" value="${b.client}"><input type="hidden" name="paid" value="${b.paid}">
+      ${b.paid || documents || signed ? field(`Escribe ${id} para confirmar`,'confirm','text','',`required inputmode="numeric" autocomplete="off" pattern="\\s*${id}\\s*" title="Escribe ${id}"`) : ''}`,id)
+    form.querySelector('[type=submit]').textContent = 'Eliminar definitivamente'
+  }
   if (type === 'whatsapp' && b && !b.cancelled && balance(b) > 0) {
     const client = state.clients.find(c=>c.id===b.client)
     const demo = client?.email.endsWith('@moodchiliar.example')
@@ -548,6 +566,7 @@ form.addEventListener('submit',async event => {
     if (!response.ok) throw new Error(result.error)
     dialog.close()
     el('#notice').textContent = 'Cambios guardados.'
+    if (result.deleted) el('#notice').textContent = 'Reserva #'+result.deleted+' eliminada.'
     if (result.reportMonth) {
       el('#notice').innerHTML = 'Reserva guardada e incluida en el reporte por fecha de salida. ' +
         action('Ver reporte del mes','bookingReport',esc(result.reportMonth))
