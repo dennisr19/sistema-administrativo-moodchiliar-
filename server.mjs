@@ -18,7 +18,7 @@ function transaction(work) {
   try { const result = work(); db.exec('COMMIT'); return result }
   catch (error) { db.exec('ROLLBACK'); throw error }
 }
-const einvoices = createEinvoices({...access,transaction,credentials:{account:process.env.GTI_ACCOUNT,user:process.env.GTI_USER,password:process.env.GTI_PASSWORD},environment:process.env.EINVOICE_ENVIRONMENT})
+const einvoices = createEinvoices({...access,transaction,token:process.env.ALMENDRO_TOKEN,environment:process.env.EINVOICE_ENVIRONMENT})
 const publicFiles = new Map([['/', ['index.html','text/html']], ['/app.js',['app.js','text/javascript']], ['/reports.js',['reports.js','text/javascript']], ['/einvoices.js',['einvoices.js','text/javascript']], ['/style.css',['style.css','text/css']], ['/coast.jpg',['coast.jpg','image/jpeg']], ['/moodchiliar-logo.jpg',['moodchiliar-logo.jpg','image/jpeg']], ['/moodchiliar-logo-transparente.png',['moodchiliar-logo-transparente.png','image/png']], ['/booking-pdf.js',['booking-pdf.js','text/javascript']], ['/pdf-lib.min.js',['pdf-lib.min.js','text/javascript']], ['/pdf-lib.LICENSE.txt',['pdf-lib.LICENSE.txt','text/plain']]])
 const port = Number(process.env.PORT || 3000)
 const origin = 'http://127.0.0.1:' + port

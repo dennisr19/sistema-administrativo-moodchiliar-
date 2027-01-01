@@ -32,7 +32,7 @@ export class MoodchiliarStore extends DurableObject {
     }
     this.store = createStore(access)
     this.einvoices = createEinvoices({...access,transaction:work=>this.storage.transactionSync(work),
-      credentials:{account:env.GTI_ACCOUNT,user:env.GTI_USER,password:env.GTI_PASSWORD},environment:env.EINVOICE_ENVIRONMENT})
+      token:env.ALMENDRO_TOKEN,environment:env.EINVOICE_ENVIRONMENT})
   }
   async fetch(request) {
     const {pathname,origin} = new URL(request.url)

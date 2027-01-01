@@ -267,5 +267,3 @@ dialog:has(.client-documents){width:min(860px,calc(100vw - 24px))}
 nav a[href="#invoices"] .nav-icon{background:#fbe2e3;color:#92272e}
 .einvoice-note{margin-bottom:12px}
 #results>article{padding:14px 0 0;border:0}
-.einvoice-check{display:flex;align-items:center;gap:8px}
-.einvoice-check input{min-height:0}

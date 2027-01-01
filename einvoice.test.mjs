@@ -2,13 +2,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { schema } from './store.mjs'
-import { einvoiceSchema,createEinvoices,buildVoucher,parseResponse,splitTax } from './einvoice.mjs'
+import { einvoiceSchema,createEinvoices,buildVoucher } from './einvoice.mjs'
 
-const consecutive = '00100001010000000123', key = '5'.repeat(50)
-const settings = {activity:'7911.0',cabys:'8555100000000',tax:'08',branch:1,terminal:1}
-const input = {payment:1,id_type:'1',id_number:'1-1234-5678',name:'Ana Mora',email:'ana@example.com',detail:'Tour a Corcovado',cabys:'8555100000000',tax:'08'}
-const build = (changes={},payment={amount:11300000,method:'SINPE Móvil'},currency='CRC') =>
-  buildVoucher({payment,booking:{currency},input:{...input,...changes},settings,reference:'MC-1',account:'123',now:new Date('2026-12-29T03:00:00Z')}).payload
+const input = {payment:1,id_type:'01',id_number:'1-1234-5678',name:'Ana Mora',email:'ana@example.com',detail:'Tour a Corcovado',
+  activity:'7911.0',cabys:'1234567890123',tax:'08'}
 function setup(request,environment) {
   const db = new DatabaseSync(':memory:')
   db.exec('PRAGMA foreign_keys=ON;'+schema+einvoiceSchema)
@@ -16,84 +13,75 @@ function setup(request,environment) {
     INSERT INTO bookings VALUES(1,1,1,1,'CRC',11300000,'2026-12-30','',0); INSERT INTO payments VALUES(1,1,11300000,'2026-12-28','SINPE Móvil','123')`)
   const calls = []
   const service = createEinvoices({list:sql=>db.prepare(sql).all(),get:(sql,...p)=>db.prepare(sql).get(...p),run:(sql,...p)=>db.prepare(sql).run(...p),
-    transaction:work=>work(),credentials:{account:'123',user:'usuario',password:'secreto'},environment,
-    request:async(url,options={})=>{ const path = new URL(url).pathname.split('/').at(-1); calls.push({url,path,options}); return request(path,calls.length) }})
-  service.handle('einvoice-settings',settings)
-  return {service,calls,issue:()=>service.handle('einvoice',input)}
+    transaction:work=>work(),token:'secreto',environment,request:async(url,options)=>{ calls.push({url,options}); return request(url,options,calls.length) }})
+  return {service,calls}
 }
-const issued = () => new Response(`{"Respuestas":[{"Codigo":0,"Consecutivo":"${consecutive}","ClaveNumerica":${key}}]}`)
+const accepted = () => Response.json({data:{voucher_key:'5'.repeat(50),consecutive_number:'001',status:'pending'}},{status:202})
 
-test('arma la factura de servicio con el IVA separado y la actividad como decimal',()=>{
-  const text = build(), doc = JSON.parse(text).Documentos[0]
-  assert.match(text,/"CodigoActividad":7911\.0,/)
-  assert.equal(doc.Encabezado.FechaFactura,'2026-12-28T21:00:00')
-  assert.deepEqual(doc.Encabezado.MedioPagos,[{TipoMedioPago:'6',TotalMedioPago:113000}])
-  assert.equal(doc.Encabezado.Receptor.Identificacion,'112345678')
-  assert.deepEqual(doc.Totales,{TotalServGravado:100000,TotalGravado:100000,TotalVenta:100000,TotalDescuento:0,TotalVentaNeta:100000,TotalImpuesto:13000,TotalComprobante:113000})
-  const exempt = JSON.parse(build({tax:'10'},{amount:5000,method:'Otro'},'USD')).Documentos[0]
-  assert.equal(exempt.Encabezado.Moneda,2)
-  assert.equal(exempt.Encabezado.MedioPagos[0].TipoMedioPago,'99')
-  assert.deepEqual([exempt.Totales.TotalServExento,exempt.Totales.TotalExento,exempt.Totales.TotalImpuesto],[50,50,0])
+test('separa el IVA de un monto que ya lo incluye',()=>{
+  const {body} = buildVoucher({payment:{amount:11300000,method:'SINPE Móvil'},booking:{currency:'CRC'},input,reference:'r',now:new Date('2026-12-29T03:00:00Z')})
+  assert.equal(body.issued_at,'2026-12-28T21:00:00-06:00')
+  assert.equal(body.payment_methods[0].tipo,'06')
+  assert.equal(body.receiver.id_number,'112345678')
+  const line = body.line_items[0]
+  assert.deepEqual([line.sub_total,line.impuesto_neto,line.total_line_amount],['100000.00000','13000.00000','113000.00000'])
 })
-test('los totales cuadran y difieren del abono en un céntimo como mucho',()=>{
-  for (let amount=1; amount<=20000; amount++) {
-    const {subtotal,tax,total} = splitTax(amount,13)
-    assert.equal(tax,Math.round(subtotal*13/100))
-    assert.equal(subtotal+tax,total)
-    assert.ok(Math.abs(total-amount)<=1)
-  }
+test('valida identificación, correo y tipo de cambio',()=>{
+  const build = (changes,currency='CRC')=>()=>buildVoucher({payment:{amount:100,method:'Efectivo'},booking:{currency},input:{...input,...changes},reference:'r'})
+  assert.throws(build({id_number:'123'}),/9 dígitos/)
+  assert.throws(build({email:'peña@example.com'}),/correo/)
+  assert.equal(build({id_type:'05',id_number:'ab-12345'})().body.receiver.id_number,'AB12345')
+  assert.throws(build({},'USD'),/tipo de cambio/)
 })
-test('valida identificación y correo',()=>{
-  assert.throws(()=>build({id_number:'123'}),/9 dígitos/)
-  assert.throws(()=>build({email:'peña@example.com'}),/correo/)
-  assert.match(build({id_type:'10',id_number:'ab-12345'}),/"Identificacion":"AB12345"/)
-})
-test('conserva todos los dígitos de claves que llegan como número',()=>{
-  assert.equal(parseResponse(`{"a":${key},"b":[${consecutive.replace(/^0+/,'1')}],"c":12}`).a,key)
-})
-test('emite en pruebas por defecto, no duplica y consulta Hacienda',async()=>{
-  const {service,calls,issue} = setup(path=>path==='CargarDocumento' ? issued() : Response.json({Codigo:100}))
-  const {einvoice} = await issue()
-  assert.deepEqual([einvoice.status,einvoice.consecutive,einvoice.voucher_key],['pending',consecutive,key])
-  assert.match(calls[0].url,/^https:\/\/pruebas\.gticr\.com\//)
-  await assert.rejects(issue(),/ya tiene/)
+test('emite en pruebas por defecto, no duplica y actualiza el estado',async()=>{
+  const {service,calls} = setup((url,options)=>options.method==='POST' ? accepted() : Response.json({data:{status:'accepted'}}))
+  const {einvoice} = await service.handle('einvoice',input)
+  assert.equal(einvoice.status,'pending')
+  assert.match(calls[0].url,/\/sandbox\/vouchers$/)
+  await assert.rejects(service.handle('einvoice',input),/ya tiene/)
   assert.equal((await service.handle('einvoice-refresh',{id:einvoice.id})).einvoice.status,'accepted')
-  await service.handle('einvoice-resend',{id:einvoice.id})
-  assert.match(calls.at(-1).url,/ReenviarCorreo.*pCorreo=ana%40example\.com/)
   assert.equal(JSON.stringify(service.snapshot()).includes('secreto'),false)
 })
-test('sin respuesta no reenvía: verifica, y solo descarta con confirmación',async()=>{
-  let exists = false
-  const {service,calls,issue} = setup(path=>{
-    if (path==='CargarDocumento') throw new TypeError('red')
-    return path==='ConsultaDocumento' ? Response.json(exists ? [{Estado:1,NumeroConsecutivo:consecutive}] : []) : Response.json({Codigo:101})
-  },'production')
-  const {einvoice:{id,status}} = await issue()
-  assert.equal(status,'unconfirmed')
-  assert.match(calls[0].url,/^https:\/\/www\.facturaelectronica\.cr\//)
-  await assert.rejects(issue(),/ya tiene/)
-  assert.equal((await service.handle('einvoice-verify',{id})).einvoice.status,'unconfirmed')
-  await assert.rejects(service.handle('einvoice-discard',{id}),/Confirma/)
-  exists = true
-  assert.equal((await service.handle('einvoice-verify',{id})).einvoice.status,'pending')
-  await assert.rejects(service.handle('einvoice-discard',{id,confirmed:'on'}),/sin confirmar/)
-  assert.equal(calls.filter(call=>call.path==='CargarDocumento').length,1)
+test('un corte de red se reintenta con la misma llave y los mismos datos',async()=>{
+  const {service,calls} = setup((url,options,n)=>{ if (n===1) throw new TypeError('red'); return options.method==='POST' ? accepted() : Response.json({data:[]}) },'production')
+  const {einvoice} = await service.handle('einvoice',input)
+  assert.equal(einvoice.status,'unconfirmed')
+  await assert.rejects(service.handle('einvoice',input),/ya tiene/)
+  assert.equal((await service.handle('einvoice-retry',{id:einvoice.id})).einvoice.status,'pending')
+  assert.equal(calls[0].options.headers['Idempotency-Key'],calls[2].options.headers['Idempotency-Key'])
+  assert.match(calls[1].url,/external_reference=/)
+  assert.equal(calls[0].options.body,calls[2].options.body)
+  assert.doesNotMatch(calls[1].url,/sandbox/)
 })
-test('un error de datos muestra el motivo y permite emitir de nuevo',async()=>{
-  const {issue} = setup((path,n)=>n===1 ? Response.json({Respuestas:[{Codigo:12,Detalle:'CABYS inválido'}]}) : issued())
-  const {einvoice} = await issue()
+test('un rechazo de datos muestra el motivo y permite emitir de nuevo',async()=>{
+  const {service} = setup((url,options,n)=>n===1 ? Response.json({errors:{cabys_code:['CABYS inválido']}},{status:422}) : accepted())
+  const {einvoice} = await service.handle('einvoice',input)
   assert.deepEqual([einvoice.status,einvoice.message],['invalid','CABYS inválido'])
-  assert.equal((await issue()).einvoice.status,'pending')
+  assert.equal((await service.handle('einvoice',input)).einvoice.status,'pending')
+})
+test('si la emisión sí se completó, el reintento la adopta sin emitir otra',async()=>{
+  const {service,calls} = setup((url,options,n)=>{ if (n===1) throw new TypeError('red'); return Response.json({data:[{voucher_key:'7'.repeat(50),status:'accepted'}]}) })
+  const {einvoice} = await service.handle('einvoice',input)
+  assert.equal((await service.handle('einvoice-retry',{id:einvoice.id})).einvoice.status,'accepted')
+  assert.equal(calls.filter(call=>call.options.method==='POST').length,1)
+})
+test('un error de envío se reenvía y nunca permite facturar dos veces',async()=>{
+  const {service,calls} = setup((url,options)=>options.method!=='POST' ? Response.json({data:{status:'error'}}) : accepted())
+  const {einvoice} = await service.handle('einvoice',input)
+  assert.equal((await service.handle('einvoice-refresh',{id:einvoice.id})).einvoice.status,'error')
+  await assert.rejects(service.handle('einvoice',input),/ya tiene/)
+  assert.equal((await service.handle('einvoice-retry',{id:einvoice.id})).einvoice.status,'pending')
+  assert.match(calls.at(-1).url,/\/resend$/)
+})
+test('una firma fallida queda como borrador y muestra qué revisar',async()=>{
+  const {service} = setup((url,options)=>options.method==='POST' ? Response.json({message:'No se pudo firmar.',errors:{signature:['...'],code:['2002']}},{status:422}) :
+    Response.json({data:[{voucher_key:'8'.repeat(50),status:'draft'}]}))
+  const {einvoice} = await service.handle('einvoice',input)
+  assert.equal(einvoice.status,'draft')
+  await assert.rejects(service.handle('einvoice',input),/ya tiene/)
 })
 test('un rechazo de Hacienda muestra su motivo',async()=>{
-  const {service,issue} = setup(path=>path==='CargarDocumento' ? issued() : Response.json({Codigo:102,Detalle:'Error -37'}))
-  const {einvoice} = await issue()
-  assert.deepEqual(Object.values((({status,message})=>({status,message}))((await service.handle('einvoice-refresh',{id:einvoice.id})).einvoice)),['rejected','Error -37'])
-})
-test('entrega PDF y XML aunque vengan en base64 o dentro de JSON',async()=>{
-  const {service,issue} = setup(path=>path==='CargarDocumento' ? issued() : path==='ObtenerBytesPdfEmision' ?
-    Response.json({Codigo:0,Datos:Buffer.from('%PDF-1.4 x').toString('base64')}) : new Response('<?xml version="1.0"?><a/>'))
-  const {einvoice} = await issue()
-  assert.match((await service.file(einvoice.id,'pdf')).content.toString(),/^%PDF-/)
-  assert.match((await service.file(einvoice.id,'xml')).content.toString(),/^<\?xml/)
+  const {service} = setup((url,options)=>options.method==='POST' ? accepted() : Response.json({data:{status:'rejected',hacienda:{message:'Error -37'}}}))
+  const {einvoice} = await service.handle('einvoice',input)
+  assert.equal((await service.handle('einvoice-refresh',{id:einvoice.id})).einvoice.message,'Error -37')
 })
