@@ -1,5 +1,7 @@
 import { createReports } from './reports.js'
 import { createEinvoiceView } from './einvoices.js'
+import { inkSvg,agreementPages } from './trazo.js'
+import { createContracts } from './contratos.js'
 
 const el = selector => document.querySelector(selector)
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]))
@@ -44,7 +46,7 @@ function reserveRows(items, reminder = false) {
     `<span class="badge ${status(b) === 'Vencida' ? 'late' : status(b) === 'Pagada' ? 'paid' : ''}">${status(b)}</span>`,
     `<div class="row-actions">${action('Detalle','detail',b.id)}${!b.cancelled ? action('Factura de reservación','reservationInvoice',b.id) : ''}
       ${!b.cancelled && b.paid>0 ? action('Facturas de pagos','receiptList',b.id) : ''}${!b.cancelled && balance(b) ?
-      action('Abonar','payment',b.id) + (reminder ? action('Recordatorio por WhatsApp','whatsapp',b.id) : '') : ''}</div>`
+      action('Abonar','payment',b.id) + (reminder ? action('Recordatorio por WhatsApp','whatsapp',b.id) : '') : ''}${active === 'bookings' ? action('Eliminar','delete',b.id) : ''}</div>`
   ]), 'No hay reservas para mostrar.')
 }
 const tripRows = items => table(['Destino','Salida','Regreso','Cupos disponibles','Acciones'], [...items].sort(byDate('departure')).map(t => {
@@ -223,8 +225,73 @@ function showClientDocuments(client) {
       <div id="client-document-history" data-client="${client.id}">${issuedDocuments(client.id)}</div>
     </div>`)
 }
+const contracts = createContracts({el,esc,money,action,field,select,openDialog,getState:()=>state})
+const localPreview = location.hostname==='127.0.0.1'
+const agreementDate = ms => new Date(ms).toLocaleString('es-CR',{timeZone:'America/Costa_Rica'})
+function agreementHistory(b) {
+  const rows = state.agreements.filter(row=>row.booking===b.id)
+  const items = rows.map(row=>{
+    const changed = row.revision!==b.revision
+    const pending = !row.signed && row.active && row.expires>Date.now()
+    const label = row.signed ? 'Firmado por '+row.signer+' · '+agreementDate(row.signed) :
+      !row.active ? 'Anulado' : !pending ? 'Vencido' : changed ? 'Datos modificados' : 'Pendiente de firma hasta '+agreementDate(row.expires)
+    return `<li>#${row.id} · ${esc(label)}${changed && row.signed ? ' (versión anterior)' : ''}
+      <div class="row-actions">${action('Ver acuerdo','archive',row.id)}
+      ${pending ? action('Anular enlace','revoke',row.id) : ''}</div></li>`
+  })
+  const email=state.clients.find(c=>c.id===b.client)?.email
+  const control=state.automatic && email ?
+    `<p>Para <strong>${esc(email)}</strong><br><a target="_blank" rel="noopener" href="/terminos-ce246b20.pdf">Ver PDF de 3 páginas</a> · Enlace válido por 7 días</p>
+    ${rows.some(r=>r.active && r.expires>Date.now())?'<p>Al enviar se reemplazará el enlace pendiente.</p>':''}
+    ${action('Enviar acuerdo','sendAgreement',b.id,true)}` : action('Preparar acuerdo','agreement',b.id)
+  return '<h3>Acuerdos de servicios</h3>'+(!b.cancelled ? control : '')+
+    (items.length ? '<ul>'+items.join('')+'</ul>' : '<p>Sin acuerdos registrados.</p>')
+}
+async function viewAgreement(id) {
+  try {
+    const response = await fetch('/api/archive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})})
+    const {agreement:a} = await response.json()
+    if (!a) throw new Error()
+    const record = a.document+'\n\nAcuerdo #'+a.id+' · '+a.email+' · Creado el '+agreementDate(a.created)+
+      (a.signed ? '\nFirmado electrónicamente por '+a.signer+' el '+agreementDate(a.signed)+' (Costa Rica).' : '\nSin firma.')
+    const signature = inkSvg(a.ink)
+    const body = `<p class="booking-notes">${esc(record)}</p>${agreementPages(a)}${signature}`
+    openDialog('Acuerdo #'+id,'',`${body}
+      <a download="reserva-${a.booking}-acuerdo-${id}.html" class="primary link">Descargar copia</a>`)
+    const copy = `<!doctype html><html lang="es"><meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      <title>Moodchiliar · Acuerdo #${id}</title>
+      <style>body{max-width:720px;margin:2em auto;padding:0 20px;font:16px/1.55 system-ui;color:#143c40}
+      p{white-space:pre-wrap;overflow-wrap:anywhere}svg{max-width:440px;break-inside:avoid}</style>
+      <body>${body}</body></html>`
+    const url = URL.createObjectURL(new Blob([copy],{type:'text/html;charset=utf-8'}))
+    el('#fields a').href = url
+    dialog.addEventListener('close',()=>URL.revokeObjectURL(url),{once:true})
+  } catch { el('#error').textContent='No se pudo consultar el acuerdo.' }
+}
 function edit(type,id,clientId) {
   const b = state.bookings.find(item=>item.id===id)
+  if (type==='archive') return void viewAgreement(id)
+  if (type==='revoke') openDialog('Anular enlace',type,'<p>El cliente ya no podrá firmar el acuerdo #'+id+'.</p>',id)
+  if (type==='agreement' && b && !b.cancelled) {
+    const client = state.clients.find(c=>c.id===b.client)
+    const trip = state.trips.find(t=>t.id===b.trip)
+    if (!client.email) return openDialog('Falta el correo','',action('Editar titular','client',client.id))
+    openDialog('Acuerdo de servicios · Reserva #'+id,type,`
+      <p><strong>${esc(client.name)}</strong> · ${esc(client.email)}<br>
+      ${esc(b.destination)} · ${dateText(b.departure)} al ${dateText(trip.return_date)}<br>
+      ${b.pax} ${b.pax===1?'viajero':'viajeros'} · ${money(b.amount,b.currency)} · Pago límite ${dateText(b.due)}</p>
+      <input type="hidden" name="revision" value="${esc(b.revision)}">
+      <input type="hidden" name="email" value="${esc(client.email)}">
+      <input type="hidden" name="mode" value="${state.automatic?'automatic':'draft'}">
+      <input type="hidden" name="template" value="terminos-ce246b20">
+      <p><a href="/terminos-ce246b20.pdf" target="_blank" rel="noopener">Ver términos y condiciones · PDF de 3 páginas</a></p>
+      <p>${state.automatic?'El titular recibirá el PDF adjunto y un enlace para firmar al final del documento.':
+        localPreview?'Prueba local sin correo.':'Envío manual. El enlace abre las tres páginas y la firma. Envía el borrador desde tu correo.'}</p>
+      <small>El enlace vence en 7 días y reemplaza cualquier enlace pendiente. Las firmas anteriores se conservan.</small>`,id)
+    form.querySelector('[type=submit]').textContent = localPreview ? 'Crear prueba sin enviar correo' :
+      state.automatic ? 'Enviar acuerdo' : 'Crear enlace y preparar borrador'
+  }
   if (type === 'clientProfile') {
     const client = state.clients.find(item=>item.id===id)
     if (client) showClientDocuments(client)
@@ -261,7 +328,7 @@ function edit(type,id,clientId) {
       ${field('Fecha de regreso','new_return','date',state.today)}
       ${field('Cupos de la salida','new_capacity','number',1,'min="1" max="10000"')}
       </div>` : '') + notes('Notas de la reserva',b?.notes) +
-      `</fieldset><fieldset><legend>Pagos</legend><div class="form-grid">` +
+      `</fieldset>${contracts.bookingFields(id,clientId,tripChoices[0]?.[0])}<fieldset><legend>Pagos</legend><div class="form-grid">` +
       select('Moneda','currency',[['CRC','Colones (CRC)'],['USD','Dólares (USD)']],b?.currency) +
       field('Total acordado','amount','number',b ? b.amount/100 : '', 'required min="0.01" step="0.01"') +
       field('Fecha límite del saldo','due','date',b?.due || state.today,'required') +
@@ -291,8 +358,10 @@ function edit(type,id,clientId) {
   if (type === 'detail' && b) {
     openDialog('Reserva #'+id,'',`<p><strong>${esc(b.name)}</strong> · ${esc(b.destination)}<br>${dateText(b.departure)} · ${b.pax} viajeros</p>
       <p>${status(b)} · Total ${money(b.amount,b.currency)} · Abonado ${money(b.paid,b.currency)}<br>Fecha límite ${dateText(b.due)}</p><p class="booking-notes">${esc(b.notes)}</p>
-      <div class="row-actions">${b.cancelled ? '' : action('Editar','booking',id) + (balance(b) ? action('Abonar','payment',id) + action('WhatsApp','whatsapp',id) : '') + (!b.paid ? action('Cancelar reserva','cancel',id) : '')}</div>
+      <div class="row-actions">${b.cancelled ? '' : action('Editar','booking',id) + (balance(b) ? action('Abonar','payment',id) + action('WhatsApp','whatsapp',id) : '') + (!b.paid ? action('Cancelar reserva','cancel',id) : '')}${action('Eliminar reserva','delete',id)}</div>
+      ${agreementHistory(b)}${contracts.placeholder(b)}
       <h3>Pasaportes adjuntos</h3>${passportList(id)}<h3>Historial de abonos</h3>${paymentRows(state.payments.filter(p=>p.booking===id))}`)
+    void contracts.load(id)
   }
   if (type === 'receiptList' && b) {
     const payments = state.payments.filter(payment=>payment.booking===id).sort(byDate('date'))
@@ -301,6 +370,26 @@ function edit(type,id,clientId) {
         <strong>${money(p.amount,b.currency)}</strong></span>${action('Emitir factura de pago','paymentReceipt',p.id)}</li>`).join('')}</ul>`)
   }
   if (type === 'cancel' && b) openDialog('Cancelar reserva',type,`<p>Se liberarán ${b.pax} cupos de ${esc(b.destination)}. La reserva quedará en el historial.</p>`,id)
+  if (type === 'delete' && b) {
+    const count = (total,one,many) => total ? [`${total} ${total === 1 ? one : many}`] : []
+    const own = items => (items || []).filter(item=>item.booking===id)
+    const documents = own(state.documents).length
+    const signed = own(state.agreements).filter(item=>item.signed).length
+    const sent = own(state.contracts).length
+    const lost = [
+      ...count(own(state.payments).length,'abono','abonos').map(text=>`${text} por ${money(b.paid,b.currency)}`),
+      ...count(documents,'factura emitida','facturas emitidas'),
+      ...count(own(state.passports).length,'pasaporte adjunto','pasaportes adjuntos'),
+      ...count(signed,'acuerdo firmado','acuerdos firmados'),
+      ...count(sent,'contrato cliente','contratos cliente')
+    ]
+    openDialog('Eliminar reserva #'+id,type,`<p><strong>${esc(b.name)}</strong> · ${esc(b.destination)}<br>${dateText(b.departure)} · ${b.pax} viajeros · Total ${money(b.amount,b.currency)}</p>
+      ${lost.length ? `<p>También se eliminará lo siguiente:</p><ul>${lost.map(text=>`<li>${text}</li>`).join('')}</ul>` : ''}
+      <p>${b.cancelled ? '' : 'Se liberarán los cupos. '}La reserva dejará de aparecer en los reportes. El cliente y la salida se conservan. <strong>Esta acción no se puede deshacer.</strong></p>
+      <input type="hidden" name="client" value="${b.client}"><input type="hidden" name="paid" value="${b.paid}">
+      ${b.paid || documents || signed || sent ? field(`Escribe ${id} para confirmar`,'confirm','text','',`required inputmode="numeric" autocomplete="off" pattern="\\s*${id}\\s*" title="Escribe ${id}"`) : ''}`,id)
+    form.querySelector('[type=submit]').textContent = 'Eliminar definitivamente'
+  }
   if (type === 'whatsapp' && b && !b.cancelled && balance(b) > 0) {
     const client = state.clients.find(c=>c.id===b.client)
     const demo = client?.email.endsWith('@moodchiliar.example')
@@ -485,7 +574,7 @@ document.addEventListener('input', event => {
   if (event.target.id === 'filter') { filter = event.target.value; renderContent() }
 })
 document.addEventListener('change', event => {
-  if (form.contains(event.target)) { updateBookingFields(); updatePaymentReference() }
+  if (form.contains(event.target)) { contracts.prefill(event.target,form); updateBookingFields(); updatePaymentReference() }
   if (event.target.id === 'report-month') { reports.select(event.target.value); renderContent() }
 })
 document.addEventListener('click', event => {
@@ -493,6 +582,13 @@ document.addEventListener('click', event => {
   const button = event.target.closest('[data-action]')
   if (!button) return
   const {action:type,id} = button.dataset
+  if (type.startsWith('contract')) { void contracts.run(type,Number(id),button); return }
+  if (type==='sendAgreement') {
+    button.disabled=true
+    edit('agreement',Number(id))
+    if (form.dataset.type==='agreement' && state.automatic) form.requestSubmit()
+    return
+  }
   if (type.startsWith('report-')) {
     const command = type.slice(7)
     if (command === 'export') { reports.exportCsv(state); return }
@@ -557,11 +653,44 @@ form.addEventListener('submit',async event => {
     if (!response.ok) throw new Error(result.error)
     dialog.close()
     el('#notice').textContent = 'Cambios guardados.'
+    if (result.deleted) el('#notice').textContent = 'Reserva #'+result.deleted+' eliminada.'
+    if (type==='agreement') {
+      if (result.draft) {
+        el('#notice').textContent = 'Enlace creado. Envía el correo desde tu aplicación.'
+        const {to,subject,text}=result.draft
+        const href='mailto:'+encodeURIComponent(to[0]).replace('%40','@')+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(text)
+        openDialog('2 de 2 · Enviar desde tu correo','',`<p><strong>El correo aún no se ha enviado.</strong>
+          Abre el borrador y pulsa <strong>Enviar</strong> en tu aplicación.</p>
+          <p>Para <strong>${esc(to[0])}</strong><br>Asunto · ${esc(subject)}</p>
+          <a class="primary link" href="${esc(href)}">Abrir borrador de correo</a>
+          <p>Si no se abre, copia el mensaje y pégalo en un correo nuevo para el titular. Guarda el enlace antes de cerrar esta ventana.</p>
+          <label>Mensaje para el titular<textarea id="invitation-text" readonly rows="6">${esc(text)}</textarea></label>
+          <button type="button" id="copy-invitation">Copiar mensaje con enlace</button>
+          <p id="copy-result" role="status"></p>`)
+        el('#copy-invitation').onclick=async ()=>{
+          const message=el('#invitation-text'), status=el('#copy-result')
+          try {
+            await navigator.clipboard.writeText(message.value)
+            status.textContent='Mensaje copiado. Pégalo en tu correo y pulsa Enviar.'
+          } catch {
+            message.focus()
+            message.select()
+            status.textContent='Mensaje seleccionado. Usa Copiar en tu dispositivo y pégalo en tu correo.'
+          }
+        }
+      } else if (result.preview) {
+        el('#notice').textContent = 'Prueba local. No se envió correo.'
+        openDialog('Prueba de firma','',`<a target="_blank" rel="noreferrer" href="${esc(result.preview)}">Abrir acuerdo local</a>`)
+      } else el('#notice').textContent = 'El proveedor aceptó el correo para envío.'
+    }
     if (result.reportMonth) {
       el('#notice').innerHTML = 'Reserva guardada e incluida en el reporte por fecha de salida. ' +
         action('Ver reporte del mes','bookingReport',esc(result.reportMonth))
     }
-    try { await refresh(); render() }
+    try {
+      await refresh(); render()
+      if (type==='contractData' || (type==='booking' && id)) edit('detail',Number(id))
+    }
     catch { el('#notice').textContent = 'Cambios guardados. Recarga la página para actualizar la vista.' }
   } catch (error) { el('#error').textContent = error.message }
   finally { submit.disabled = false }

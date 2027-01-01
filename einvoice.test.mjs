@@ -5,7 +5,7 @@ import { schema } from './store.mjs'
 import { einvoiceSchema,createEinvoices,buildVoucher } from './einvoice.mjs'
 
 const input = {payment:1,id_type:'01',id_number:'1-1234-5678',name:'Ana Mora',email:'ana@example.com',detail:'Tour a Corcovado',
-  activity:'7911.0',cabys:'1234567890123',tax:'08'}
+  service:'turismo',tax:'08'}
 function setup(request,environment) {
   const db = new DatabaseSync(':memory:')
   db.exec('PRAGMA foreign_keys=ON;'+schema+einvoiceSchema)
@@ -84,4 +84,24 @@ test('un rechazo de Hacienda muestra su motivo',async()=>{
   const {service} = setup((url,options)=>options.method==='POST' ? accepted() : Response.json({data:{status:'rejected',hacienda:{message:'Error -37'}}}))
   const {einvoice} = await service.handle('einvoice',input)
   assert.equal((await service.handle('einvoice-refresh',{id:einvoice.id})).einvoice.message,'Error -37')
+})
+test('enfermería va al 4 % y con tarjeta el total de la factura es lo que pagó el cliente',()=>{
+  const line = method=>buildVoucher({payment:{amount:10400000,method},booking:{currency:'CRC'},input:{...input,service:'enfermeria',tax:'04'},reference:'r'}).body.line_items[0]
+  const sinpe = line('SINPE Móvil'), card = line('Tarjeta')
+  assert.deepEqual([sinpe.cabys_code,sinpe.sub_total,sinpe.impuesto_neto],['9319200000000','100000.00000','4000.00000'])
+  assert.deepEqual([card.sub_total,card.impuesto_neto],['104000.00000','4160.00000'])
+})
+test('conserva las facturas reales y borra las pruebas al eliminar la reserva',async()=>{
+  const real = setup(accepted,'production'), trial = setup(accepted)
+  await real.service.handle('einvoice',input)
+  await trial.service.handle('einvoice',input)
+  assert.throws(()=>real.service.release(1),/conservarse/)
+  trial.service.release('1')
+  assert.equal(trial.service.snapshot().einvoices.length,0)
+})
+test('toma el tipo de cambio de Hacienda y tolera que no responda',async()=>{
+  const good = setup(()=>Response.json({venta:{valor:452.34}})), bad = setup(()=>{ throw new TypeError('red') })
+  assert.equal((await good.service.handle('einvoice-rate',{})).rate,452.34)
+  assert.equal(good.calls[0].options.headers.Authorization,undefined)
+  assert.equal((await bad.service.handle('einvoice-rate',{})).rate,null)
 })

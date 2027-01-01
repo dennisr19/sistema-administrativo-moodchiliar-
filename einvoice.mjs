@@ -1,12 +1,17 @@
 // Factura electrónica (comprobantes v4.4 de Hacienda) por medio de la API de Almendro.
 export const einvoiceSchema = `
-  CREATE TABLE IF NOT EXISTS einvoice_settings (id INTEGER PRIMARY KEY CHECK(id=1), activity TEXT NOT NULL, cabys TEXT NOT NULL, tax TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS einvoices (id INTEGER PRIMARY KEY AUTOINCREMENT, payment INTEGER NOT NULL REFERENCES payments(id), booking INTEGER NOT NULL REFERENCES bookings(id),
     reference TEXT NOT NULL UNIQUE, environment TEXT NOT NULL, status TEXT NOT NULL, voucher_key TEXT NOT NULL DEFAULT '', consecutive TEXT NOT NULL DEFAULT '',
     message TEXT NOT NULL DEFAULT '', issued_at TEXT NOT NULL, name TEXT NOT NULL, email TEXT NOT NULL, currency TEXT NOT NULL, amount INTEGER NOT NULL, payload TEXT NOT NULL);
 `
 const base = 'https://fe.almendro.cr/api/v1/public'
-const taxes = {'08':13,'10':0}
+const rateUrl = 'https://api.hacienda.go.cr/indicadores/tc/dolar'
+const taxes = {'08':13,'04':4,'10':0}
+// Actividades inscritas en Hacienda y códigos CABYS de la empresa, con la tarifa que indica el catálogo.
+const services = [
+  {id:'turismo',name:'Servicios de operador turístico',activity:'7912.0',cabys:'8554000000000',tax:'08'},
+  {id:'enfermeria',name:'Servicios de enfermería',activity:'8690.9',cabys:'9319200000000',tax:'04'}
+]
 const methodCodes = {'Efectivo':'01','Tarjeta':'02','Transferencia':'04','SINPE Móvil':'06'}
 const idRules = {
   '01':[/^\d{9}$/,'La cédula física lleva 9 dígitos.'],
@@ -35,36 +40,34 @@ export function buildVoucher({payment,booking,input,reference,now=new Date()}) {
   const email = clean(input.email,150).toLowerCase()
   check(/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email),'Ingresa un correo válido, sin tildes ni eñes. Ahí le llega la factura al cliente.')
   const address = clean(input.address,250)
-  const activity = clean(input.activity), cabys = clean(input.cabys)
-  checkFiscal(activity,cabys,input.tax)
+  const service = services.find(item=>item.id===input.service)
+  check(service,'Selecciona el servicio facturado.')
+  check(Object.hasOwn(taxes,input.tax),'Selecciona la tarifa de IVA.')
   const detail = clean(input.detail,200)
   check(detail.length>=3,'Describe el servicio facturado.')
   const rate = booking.currency==='CRC' ? 1 : Number(input.exchange_rate)
   check(Number.isFinite(rate) && rate>0 && (booking.currency==='CRC' || (rate>=100 && rate<=2000)),'Ingresa el tipo de cambio del dólar en colones.')
   // El monto del abono es lo que pagó el cliente, con el IVA incluido.
   const percent = taxes[input.tax], total = payment.amount/100
-  const subtotal = Number((total/(1+percent/100)).toFixed(5))
+  // En salud al 4 % pagada con tarjeta Hacienda devuelve el IVA: el total de la factura es el monto sin IVA.
+  const refunded = payment.method==='Tarjeta' && input.tax==='04' && /^(931|932|933|835)/.test(service.cabys)
+  const subtotal = refunded ? total : Number((total/(1+percent/100)).toFixed(5))
   const tax = Number((subtotal*percent/100).toFixed(5))
   const local = new Date(now.getTime()-6*3600000).toISOString().slice(0,19)+'-06:00'
   const code = methodCodes[payment.method]
   const body = {
-    voucher_type:'01',situation:'1',issued_at:local,issuer_activity_code:activity,sale_condition:'01',
+    voucher_type:'01',situation:'1',issued_at:local,issuer_activity_code:service.activity,sale_condition:'01',
     currency_code:booking.currency,exchange_rate:decimals(rate),external_reference:reference,
     payment_methods:[code ? {tipo:code} : {tipo:'99',otroDetalle:'Otro medio de pago'}],
     receiver:{id_type:idType,id_number:idNumber,name,emails:[email],...(idType==='05' && address ? {address} : {})},
     line_items:[{
-      line_number:1,cabys_code:cabys,detail,quantity:'1.000',unit_of_measure:'Sp',
+      line_number:1,cabys_code:service.cabys,detail,quantity:'1.000',unit_of_measure:'Unid',
       unit_price:decimals(subtotal),total_amount:decimals(subtotal),sub_total:decimals(subtotal),base_imponible:decimals(subtotal),
       taxes:[{codigo:'01',codigoTarifa:input.tax,tarifa:percent.toFixed(2),monto:decimals(tax)}],
       impuesto_neto:decimals(tax),total_line_amount:decimals(subtotal+tax)
     }]
   }
   return {body,name,email,issuedAt:local}
-}
-function checkFiscal(activity,cabys,tax) {
-  check(/^(\d{4}\.\d|\d{6})$/.test(activity),'El código de actividad debe verse como 7911.0, igual que en Hacienda.')
-  check(/^\d{13}$/.test(cabys),'El código CABYS lleva 13 dígitos.')
-  check(Object.hasOwn(taxes,tax),'Selecciona la tarifa de IVA.')
 }
 
 export function createEinvoices({list,get,run,transaction,token,environment,request=fetch}) {
@@ -177,12 +180,20 @@ export function createEinvoices({list,get,run,transaction,token,environment,requ
     }
     return view(row.id)
   }
-  function settings(input) {
-    const activity = clean(input.activity), cabys = clean(input.cabys)
-    checkFiscal(activity,cabys,input.tax)
-    run('INSERT INTO einvoice_settings(id,activity,cabys,tax) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET activity=excluded.activity,cabys=excluded.cabys,tax=excluded.tax',
-      activity,cabys,input.tax)
-    return {}
+  // Tipo de cambio de venta que publica Hacienda. Si no responde, se escribe a mano.
+  async function rate() {
+    try {
+      const response = await request(rateUrl,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(8_000)})
+      const value = Number((await response.json())?.venta?.valor)
+      return {rate:response.ok && value>=100 && value<=2000 ? value : null}
+    } catch { return {rate:null} }
+  }
+  // Se llama antes de eliminar una reserva: las facturas reales se conservan, las pruebas se van con ella.
+  function release(booking) {
+    const id = Number(booking) || 0
+    check(!get("SELECT id FROM einvoices WHERE booking=? AND environment='production' AND status<>'invalid'",id),
+      'Esta reserva tiene una factura electrónica y debe conservarse.')
+    run('DELETE FROM einvoices WHERE booking=?',id)
   }
   async function file(id,kind) {
     const row = find(id)
@@ -191,14 +202,14 @@ export function createEinvoices({list,get,run,transaction,token,environment,requ
     check(response.ok,'El proveedor todavía no tiene listo el archivo. Intenta en un minuto.')
     return {content:await response.arrayBuffer(),filename:'factura-'+(row.consecutive || row.voucher_key)+'.'+kind}
   }
-  const actions = {'einvoice':issue,'einvoice-retry':retry,'einvoice-refresh':refresh,'einvoice-settings':async input=>settings(input)}
+  const actions = {'einvoice':issue,'einvoice-retry':retry,'einvoice-refresh':refresh,'einvoice-rate':rate}
   return {
-    file,
+    file,release,
     handles:action=>Object.hasOwn(actions,action),
     handle:(action,input)=>actions[action](input),
     snapshot:()=>({
       einvoices:list('SELECT id,payment,booking,environment,status,voucher_key,consecutive,message,issued_at,name,email,currency,amount FROM einvoices ORDER BY id DESC'),
-      einvoicing:{connected:Boolean(token),environment:mode,settings:get('SELECT activity,cabys,tax FROM einvoice_settings WHERE id=1') || null}
+      einvoicing:{connected:Boolean(token),environment:mode,services}
     })
   }
 }

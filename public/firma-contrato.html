@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="es"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="format-detection" content="telephone=no,date=no,address=no,email=no,url=no">
+<meta name="referrer" content="no-referrer">
+<title>Firma de contrato · Moodchiliar Travels</title>
+<link rel="stylesheet" href="/firma.css">
+<script type="module" src="/firma-contrato.js"></script></head>
+<body><main>
+<header>Moodchiliar Travels</header>
+<h1>Contrato de viaje</h1>
+<p role="status">Consultando el contrato…</p>
+<div id="contract"></div>
+<button type="button" hidden id="download">Descargar PDF</button>
+<form hidden>
+<label>Nombre completo del titular
+<input type="text" name="signer" required maxlength="300" autocomplete="name" placeholder="Tal como aparece en el contrato"></label>
+<section aria-label="Firma manuscrita">
+<strong>Firma con el dedo</strong>
+<div class="pad">
+<svg id="ink" aria-label="Dibuja tu firma aquí" viewBox="0 0 900 400" fill="none" stroke="#142f59" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"></svg>
+</div>
+<div class="tools">
+<button type="button" id="undo">Deshacer</button>
+<button type="button" id="clear">Borrar firma</button>
+</div>
+<div role="alert"></div>
+</section>
+<label><input type="checkbox" required> He leído y acepto este contrato. Autorizo que mi firma se guarde con la reserva.</label>
+<button type="submit">Firmar contrato</button>
+</form>
+</main></body></html>
